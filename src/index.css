@@ -52,12 +52,12 @@
   --u-focus-ring: rgba(0, 108, 159, 0.22);
   --u-overlay: rgba(16, 24, 40, 0.62);
   --u-danger-rgb: 164, 35, 50;
-  --u-highlight-yellow: #fff1b8;
-  --u-highlight-green: #d6f0dd;
-  --u-highlight-blue: #d8eafb;
-  --u-highlight-yellow-text: #584300;
-  --u-highlight-green-text: #174d30;
-  --u-highlight-blue-text: #173e62;
+  --u-highlight-yellow: #ffdf40;
+  --u-highlight-green: #7ff28b;
+  --u-highlight-blue: #79d8ff;
+  --u-highlight-yellow-text: #3b2c00;
+  --u-highlight-green-text: #123b1c;
+  --u-highlight-blue-text: #073b56;
   --u-primary-rgb: 22, 78, 168;
   --u-primary-dark-rgb: 16, 59, 131;
   --u-accent-rgb: 8, 118, 154;
@@ -76,6 +76,13 @@
   --u-bg-start: #f8fafd;
   --u-bg-mid: #eff3f8;
   --u-bg-end: #e5edf5;
+  --u-winter-base: #edf5fc;
+  --u-winter-light-gradient: radial-gradient(ellipse at 12% 0%, rgba(116, 164, 213, 0.13) 0%, transparent 42%),
+    radial-gradient(ellipse at 91% 8%, rgba(126, 190, 218, 0.16) 0%, transparent 39%),
+    linear-gradient(135deg, #f8fbff 0%, #edf5fc 52%, #e5f0fa 100%);
+  --u-winter-dark-gradient: radial-gradient(ellipse at 12% 0%, rgba(65, 109, 164, 0.18) 0%, transparent 42%),
+    radial-gradient(ellipse at 91% 8%, rgba(34, 91, 126, 0.2) 0%, transparent 39%),
+    linear-gradient(135deg, #0d1521 0%, #111a27 52%, #152130 100%);
   --u-display: "Bebas Neue", "Manrope", sans-serif;
 }
 
@@ -135,12 +142,12 @@ html[data-theme="dark"] {
   --u-focus-ring: rgba(118, 210, 242, 0.24);
   --u-overlay: rgba(4, 9, 16, 0.76);
   --u-danger-rgb: 255, 157, 165;
-  --u-highlight-yellow: #4b3c1d;
-  --u-highlight-green: #1e3d2d;
-  --u-highlight-blue: #1d354b;
-  --u-highlight-yellow-text: #ffe39b;
-  --u-highlight-green-text: #a6e1bc;
-  --u-highlight-blue-text: #b6dcf7;
+  --u-highlight-yellow: #ffda3d;
+  --u-highlight-green: #77f28a;
+  --u-highlight-blue: #70d5ff;
+  --u-highlight-yellow-text: #3b2c00;
+  --u-highlight-green-text: #123b1c;
+  --u-highlight-blue-text: #073b56;
   --u-primary-rgb: 141, 183, 255;
   --u-primary-dark-rgb: 49, 95, 155;
   --u-accent-rgb: 117, 201, 231;
@@ -159,6 +166,7 @@ html[data-theme="dark"] {
   --u-bg-start: #10151c;
   --u-bg-mid: #141b24;
   --u-bg-end: #191f28;
+  --u-winter-base: #111a27;
 }
 
 html[data-theme="dark"] .brand-mark img,
@@ -182,12 +190,11 @@ body,
 body {
   font-family: "Manrope", "Segoe UI", sans-serif;
   color: var(--u-ink);
-  background: radial-gradient(circle at 10% 10%, rgba(var(--u-accent-rgb), 0.22) 0%, transparent 42%),
-    radial-gradient(circle at 88% 2%, rgba(var(--u-primary-rgb), 0.18) 0%, transparent 44%),
-    linear-gradient(120deg, var(--u-bg-start) 0%, var(--u-bg-mid) 55%, var(--u-bg-end) 100%);
+  background-color: var(--u-winter-base);
+  background-image: none;
   position: relative;
   overflow-x: hidden;
-  transition: background 0.25s ease, color 0.25s ease;
+  transition: background-color 0.7s ease, color 0.7s ease;
 }
 
 body::before {
@@ -198,24 +205,60 @@ body::before {
       var(--u-grid-color) 0px,
       var(--u-grid-color) 1px,
       transparent 1px,
-      transparent 14px);
-  opacity: 0.5;
+      transparent 14px),
+    var(--u-winter-light-gradient);
+  opacity: 1;
   pointer-events: none;
-  z-index: -2;
+  z-index: -3;
+  transition: opacity 700ms ease;
 }
 
 body::after {
   content: "";
   position: fixed;
-  inset: -20% 0 0 0;
-  background: radial-gradient(circle at 50% 0%, rgba(var(--u-primary-rgb), 0.2) 0%, transparent 55%);
+  inset: 0;
+  background-image: repeating-linear-gradient(45deg,
+      var(--u-grid-color) 0px,
+      var(--u-grid-color) 1px,
+      transparent 1px,
+      transparent 14px),
+    var(--u-winter-dark-gradient);
+  opacity: 0;
   pointer-events: none;
-  z-index: -1;
+  z-index: -2;
+  transition: opacity 700ms ease;
+}
+
+html[data-theme="dark"] body::before {
+  opacity: 0;
+}
+
+html[data-theme="dark"] body::after {
+  opacity: 1;
 }
 
 #root {
   position: relative;
   z-index: 0;
+}
+
+#snow-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 2 !important;
+  display: block;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body::before,
+  body::after {
+    transition: none;
+  }
+
+  #snow-bg {
+    display: none;
+  }
 }
 
 button,

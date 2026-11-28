@@ -50,7 +50,7 @@ function Pricing() {
                         <div className="upgrade-card__top">
                             <span className="upgrade-card__badge">Manual activation</span>
                             <h2>{plan.label}</h2>
-                            <p className="upgrade-card__price">Price: contact on Telegram</p>
+                            <p className="upgrade-card__price">Price: {plan.price}</p>
                         </div>
 
                         <ul className="upgrade-card__benefits">
@@ -61,7 +61,13 @@ function Pricing() {
 
                         <a
                             className="upgrade-card__button"
-                            href={buildTelegramUpgradeLink()}
+                            href={buildTelegramUpgradeLink(
+                                `Hello, I want to upgrade my BandUp account to PRO for ${plan.label.replace(" PRO", "")}. ${
+                                    user?.email
+                                        ? `My account email is ${user.email}.`
+                                        : "I will provide my account email in chat."
+                                }`
+                            )}
                             target="_blank"
                             rel="noreferrer"
                         >
@@ -73,7 +79,7 @@ function Pricing() {
 
             <section className="upgrade-footer">
                 <p>
-                    Telegram: <strong>@Rakhimov_dev23</strong>
+                    Telegram: <strong>@Rakhimov_coder</strong>
                 </p>
                 <p>After payment, admin will manually activate your PRO account.</p>
                 <Link className="upgrade-footer__link" to={user ? "/account" : "/sign_in"}>

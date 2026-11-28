@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
 import axios from "../../Api/Axios";
 import { getBackendAssetURL } from "../../config";
 import { createAttemptKey } from "../../utils/resultAttempt";
@@ -12,6 +12,8 @@ const TASKS = [
 
 function Index() {
     const { id } = useParams();
+    const [searchParams] = useSearchParams();
+    const homeworkId = searchParams.get("homeworkId") || "";
     const token = localStorage.getItem("token");
     const [test, setTest] = useState(null);
     const [activeTask, setActiveTask] = useState("task1");
@@ -19,6 +21,7 @@ function Index() {
     const [error, setError] = useState("");
     const [saving, setSaving] = useState(false);
     const [timeLeft, setTimeLeft] = useState(60 * 60);
+    const startedAtRef = useRef(new Date());
 
     useEffect(() => {
         const getTest = async () => {
@@ -37,6 +40,7 @@ function Index() {
 
     useEffect(() => {
         setTimeLeft(60 * 60);
+        startedAtRef.current = new Date();
     }, [id]);
 
     useEffect(() => {
@@ -94,6 +98,7 @@ function Index() {
                 "/scorew/response",
                 {
                     writingId: test._id,
+                    homeworkId: homeworkId || undefined,
                     task1Answer: answers.task1.trim(),
                     task2Answer: answers.task2.trim(),
                     attemptKey
@@ -114,7 +119,8 @@ function Index() {
                     language: "uz",
                     prompt: task1.text || task1.topic,
                     writingId: test._id,
-                    attemptKey
+                    attemptKey,
+                    homeworkId: homeworkId || undefined
                 },
                 {
                     headers: {
@@ -132,7 +138,11 @@ function Index() {
                     language: "uz",
                     prompt: task2.text || task2.topic,
                     writingId: test._id,
-                    attemptKey
+                    attemptKey,
+                    homeworkId: homeworkId || undefined,
+                    startedAt: startedAtRef.current.toISOString(),
+                    completedAt: new Date().toISOString(),
+                    timeSpent: Math.round((Date.now() - startedAtRef.current.getTime()) / 1000)
                 },
                 {
                     headers: {

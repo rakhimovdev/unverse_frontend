@@ -11,24 +11,114 @@ const MARKER_REGEX = /\[\[([^\]]+)\]\]/g;
 const TFNG_OPTIONS = ["True", "False", "Not Given"];
 const YNNG_OPTIONS = ["Yes", "No", "Not Given"];
 const DEFAULT_MC_OPTIONS = ["A", "B", "C", "D"];
-const LISTENING_BAND_TABLE = [
-    { min: 39, max: 40, band: 9 },
-    { min: 37, max: 38, band: 8.5 },
-    { min: 35, max: 36, band: 8 },
-    { min: 32, max: 34, band: 7.5 },
-    { min: 30, max: 31, band: 7 },
-    { min: 26, max: 29, band: 6.5 },
-    { min: 23, max: 25, band: 6 },
-    { min: 18, max: 22, band: 5.5 },
-    { min: 16, max: 17, band: 5 },
-    { min: 13, max: 15, band: 4.5 },
-    { min: 10, max: 12, band: 4 },
-    { min: 6, max: 9, band: 3.5 },
-    { min: 4, max: 5, band: 3 },
-    { min: 2, max: 3, band: 2.5 },
-    { min: 1, max: 1, band: 1 },
-    { min: 0, max: 0, band: 0 }
+const HIGHLIGHT_CLASSES = [
+    "highlight-yellow",
+    "highlight-green",
+    "highlight-blue",
 ];
+
+const createTextWalker = (container) =>
+    document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+        acceptNode: (node) => {
+            if (!node.nodeValue || !node.nodeValue.trim()) {
+                return NodeFilter.FILTER_REJECT;
+            }
+            const parent = node.parentElement;
+            if (!parent || parent.closest("input, select, option, textarea, button, script, style")) {
+                return NodeFilter.FILTER_REJECT;
+            }
+            if (parent.closest(".listening-highlight-toolbar")) {
+                return NodeFilter.FILTER_REJECT;
+            }
+            return NodeFilter.FILTER_ACCEPT;
+        },
+    });
+
+const getFilteredTextLength = (container, range) => {
+    const walker = createTextWalker(container);
+    let length = 0;
+
+    while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!range.intersectsNode(node)) continue;
+
+        const start = range.startContainer === node ? range.startOffset : 0;
+        const end =
+            range.endContainer === node
+                ? range.endOffset
+                : node.nodeValue?.length || 0;
+        if (start < end) length += end - start;
+    }
+
+    return length;
+};
+
+const createRangeFromOffsets = (container, { start, end }) => {
+    const walker = createTextWalker(container);
+    const range = document.createRange();
+    let current = 0;
+    let startNode = null;
+    let endNode = null;
+    let startOffset = 0;
+    let endOffset = 0;
+
+    while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const next = current + (node.nodeValue?.length || 0);
+        if (!startNode && start <= next) {
+            startNode = node;
+            startOffset = Math.max(0, start - current);
+        }
+        if (!endNode && end <= next) {
+            endNode = node;
+            endOffset = Math.max(0, end - current);
+            break;
+        }
+        current = next;
+    }
+
+    if (!startNode || !endNode) return null;
+    range.setStart(startNode, Math.min(startOffset, startNode.nodeValue.length));
+    range.setEnd(endNode, Math.min(endOffset, endNode.nodeValue.length));
+    return range;
+};
+
+const unwrapHighlight = (span) => {
+    const parent = span.parentNode;
+    if (!parent) return;
+    while (span.firstChild) parent.insertBefore(span.firstChild, span);
+    parent.removeChild(span);
+    parent.normalize();
+};
+
+const removeAllHighlights = (container) => {
+    if (!container) return;
+    container.querySelectorAll(`.${HIGHLIGHT_CLASSES.join(", .")}`).forEach(unwrapHighlight);
+};
+
+const wrapRangeInClass = (container, range, className) => {
+    const walker = createTextWalker(container);
+    const nodes = [];
+    while (walker.nextNode()) {
+        if (range.intersectsNode(walker.currentNode)) nodes.push(walker.currentNode);
+    }
+
+    nodes.forEach((node) => {
+        const text = node.nodeValue || "";
+        const start = node === range.startContainer ? range.startOffset : 0;
+        const end = node === range.endContainer ? range.endOffset : text.length;
+        if (start >= end) return;
+
+        const fragment = document.createDocumentFragment();
+        if (start) fragment.appendChild(document.createTextNode(text.slice(0, start)));
+        const span = document.createElement("span");
+        span.className = className;
+        span.textContent = text.slice(start, end);
+        fragment.appendChild(span);
+        if (end < text.length) fragment.appendChild(document.createTextNode(text.slice(end)));
+        node.parentNode.replaceChild(fragment, node);
+    });
+};
 
 const normalizeTokenType = (rawType) =>
     rawType
@@ -302,42 +392,6 @@ const getQuestionDefs = (html) => {
     return defs;
 };
 
-const normalizeAnswer = (value) =>
-    String(value || "")
-        .trim()
-        .replace(/\s+/g, " ")
-        .toLowerCase();
-
-const isCorrectAnswer = (userValue, correctValue, questionType) => {
-    const user = normalizeAnswer(userValue);
-    const correct = normalizeAnswer(correctValue);
-    if (!user || !correct) return false;
-
-    if (questionType === "multi") {
-        const userList = Array.from(new Set(splitMultiValue(user))).sort();
-        const correctList = Array.from(new Set(splitMultiValue(correct))).sort();
-        if (!userList.length || !correctList.length) return false;
-        if (userList.length !== correctList.length) return false;
-        return userList.join("|") === correctList.join("|");
-    }
-
-    const alternatives = correct
-        .split(/\/|\|/g)
-        .map((item) => item.trim())
-        .filter(Boolean);
-
-    return alternatives.includes(user);
-};
-
-const getBandScore = (rawScore) => {
-    const value = Number(rawScore);
-    if (!Number.isFinite(value)) return null;
-    const row = LISTENING_BAND_TABLE.find(
-        (item) => value >= item.min && value <= item.max
-    );
-    return row ? row.band : null;
-};
-
 function ListeningTest() {
     const { id } = useParams();
     const location = useLocation();
@@ -345,6 +399,7 @@ function ListeningTest() {
     const query = new URLSearchParams(location.search);
     const mode = query.get("mode") === "resolving" ? "resolving" : "solving";
     const solvingAttemptId = query.get("solvingAttemptId");
+    const homeworkId = query.get("homeworkId") || "";
     const token = localStorage.getItem("token");
     const [test, setTest] = useState(null);
     const [parts, setParts] = useState([]);
@@ -354,6 +409,7 @@ function ListeningTest() {
     const [scoreSummary, setScoreSummary] = useState(null);
     const [isResultModalOpen, setIsResultModalOpen] = useState(false);
     const [savingScore, setSavingScore] = useState(false);
+    const [scoreSaveError, setScoreSaveError] = useState("");
     const [showResolvingPrompt, setShowResolvingPrompt] = useState(false);
     const [savedResultId, setSavedResultId] = useState(null);
     const [comparison, setComparison] = useState(null);
@@ -363,6 +419,19 @@ function ListeningTest() {
     const [totalAudioSeconds, setTotalAudioSeconds] = useState(0);
     const autoSubmitTimerRef = useRef(null);
     const autoStartPendingRef = useRef(false);
+    const [listeningHighlights, setListeningHighlights] = useState([]);
+    const [highlightMenu, setHighlightMenu] = useState({
+        visible: false,
+        top: 0,
+        left: 0,
+        target: null,
+    });
+    const transcriptWrapRef = useRef(null);
+    const transcriptContentRef = useRef(null);
+    const questionsWrapRef = useRef(null);
+    const questionsContentRef = useRef(null);
+    const selectionOffsetsRef = useRef(null);
+    const selectionTargetRef = useRef(null);
 
     const audioUrls = useMemo(() => {
         const urls = [];
@@ -408,6 +477,9 @@ function ListeningTest() {
 
                 setParts(incomingParts);
                 setActivePart(0);
+                setListeningHighlights(
+                    incomingParts.map(() => ({ transcript: [], questions: [] }))
+                );
                 setResults(null);
                 setScoreSummary(null);
                 setIsResultModalOpen(false);
@@ -427,6 +499,55 @@ function ListeningTest() {
         };
         fetchTest();
     }, [id, token, mode]);
+
+    useEffect(() => {
+        const transcript = transcriptContentRef.current;
+        const questions = questionsContentRef.current;
+        const partHighlights = listeningHighlights[activePart] || {};
+
+        [transcript, questions].forEach(removeAllHighlights);
+        [
+            [transcript, partHighlights.transcript || []],
+            [questions, partHighlights.questions || []],
+        ].forEach(([container, highlights]) => {
+            if (!container) return;
+            highlights.forEach(({ start, end, className }) => {
+                const range = createRangeFromOffsets(container, { start, end });
+                if (range) wrapRangeInClass(container, range, className);
+            });
+        });
+    }, [activePart, listeningHighlights, parts, userAnswers]);
+
+    useEffect(() => {
+        setHighlightMenu((previous) =>
+            previous.visible
+                ? { ...previous, visible: false, target: null }
+                : previous
+        );
+        selectionOffsetsRef.current = null;
+        selectionTargetRef.current = null;
+    }, [activePart]);
+
+    useEffect(() => {
+        const handleDocumentMouseDown = (event) => {
+            if (
+                transcriptWrapRef.current?.contains(event.target) ||
+                questionsWrapRef.current?.contains(event.target)
+            ) {
+                return;
+            }
+            setHighlightMenu((previous) =>
+                previous.visible
+                    ? { ...previous, visible: false, target: null }
+                    : previous
+            );
+            selectionOffsetsRef.current = null;
+            selectionTargetRef.current = null;
+        };
+
+        document.addEventListener("mousedown", handleDocumentMouseDown);
+        return () => document.removeEventListener("mousedown", handleDocumentMouseDown);
+    }, []);
 
     useEffect(() => {
         let isActive = true;
@@ -495,72 +616,9 @@ function ListeningTest() {
             autoSubmitTimerRef.current = null;
         }
 
-        let globalQuestionNumber = 0;
-        const correctAnswers = [];
-        const wrongAnswers = [];
-
-        const check = parts.map((part, partIndex) => {
-            const answers = userAnswers[partIndex] || [];
-            const questionMeta = part.questions || [];
-            const defs = part.testText ? getQuestionDefs(part.testText) : [];
-
-            return answers.map((ans, idx) => {
-                globalQuestionNumber += 1;
-                const meta = questionMeta[idx] || {};
-                const correct = meta.value || "";
-                const qType = meta.type || defs[idx]?.type || "";
-                const isRight = isCorrectAnswer(ans, correct, qType);
-                const reviewItem = {
-                    questionNumber: globalQuestionNumber,
-                    groupNumber: partIndex + 1,
-                    label: `Section ${partIndex + 1} · Q${globalQuestionNumber}`,
-                    prompt: meta.question || `Question ${globalQuestionNumber}`,
-                    questionType: qType || "text",
-                    userAnswer: String(ans || ""),
-                    correctAnswer: correct,
-                    explanation: correct
-                        ? `Correct answer: ${correct}. Replay the matching moment in Section ${partIndex + 1}.`
-                        : "No official answer key was provided for this item."
-                };
-
-                if (isRight) {
-                    correctAnswers.push(reviewItem);
-                } else if (String(ans || "").trim() || String(correct || "").trim()) {
-                    wrongAnswers.push(reviewItem);
-                }
-
-                return isRight;
-            });
-        });
-
-        setResults(check);
-        const partTotals = check.map((partResults, partIndex) => {
-            const questionMeta = parts?.[partIndex]?.questions || [];
-            return partResults.reduce(
-                (acc, isRight, idx) => {
-                    const qType = questionMeta[idx]?.type;
-                    const weight = qType === "multi" ? 2 : 1;
-                    acc.total += weight;
-                    if (isRight) acc.correct += weight;
-                    return acc;
-                },
-                { correct: 0, total: 0 }
-            );
-        });
-        const totalCorrect = partTotals.reduce((sum, part) => sum + part.correct, 0);
-        const totalQuestions = partTotals.reduce((sum, part) => sum + part.total, 0);
-        const academicBand = totalQuestions === 40 ? getBandScore(totalCorrect) : null;
-        const generalBand = totalQuestions === 40 ? getBandScore(totalCorrect) : null;
-        setScoreSummary({
-            totalCorrect,
-            totalQuestions,
-            partTotals,
-            academicBand,
-            generalBand,
-            correctAnswers,
-            wrongAnswers
-        });
-
+        let resultSaved = false;
+        setScoreSummary(null);
+        setScoreSaveError("");
         try {
             setSavingScore(true);
             const attemptKey = createAttemptKey("listening", test._id);
@@ -568,31 +626,44 @@ function ListeningTest() {
                 "/scorel/add",
                 {
                     listeningId: test._id,
-                    score: totalCorrect,
+                    homeworkId: homeworkId || undefined,
                     attemptKey,
                     mode,
                     solvingAttemptId: mode === "resolving" ? solvingAttemptId : undefined,
                     startedAt: startedAtRef.current.toISOString(),
                     completedAt: new Date().toISOString(),
                     timeSpent: Math.round((Date.now() - startedAtRef.current.getTime()) / 1000),
-                    answers: userAnswers,
-                    listeningDetails: {
-                        sectionScores: partTotals.map((part, index) => ({
-                            label: `Section ${index + 1}`,
-                            correct: part.correct,
-                            total: part.total
-                        })),
-                        rawScore: totalCorrect,
-                        rawTotal: totalQuestions,
-                        academicBand,
-                        generalBand,
-                        correctAnswers,
-                        wrongAnswers
-                    }
+                    answers: userAnswers
                 },
                 { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } }
             );
             const savedId = response.data?.result?._id;
+            const savedListening = response.data?.result?.listening;
+            if (!savedListening) throw new Error("The server did not return the saved Listening result.");
+            resultSaved = true;
+            let questionNumber = 0;
+            const correctQuestionNumbers = new Set(
+                (savedListening.correctAnswers || []).map((item) => item.questionNumber)
+            );
+            const serverResults = parts.map((part) => {
+                const tokenCount =
+                    String(part.testText || "").match(/\[\[[^\]]+\]\]/g)?.length || 0;
+                const count = tokenCount || part.questions?.length || 0;
+                return Array.from({ length: count }, () => {
+                    questionNumber += 1;
+                    return correctQuestionNumbers.has(questionNumber);
+                });
+            });
+            setResults(serverResults);
+            setScoreSummary({
+                totalCorrect: savedListening.rawScore,
+                totalQuestions: savedListening.rawTotal,
+                partTotals: savedListening.sectionScores,
+                academicBand: savedListening.academicBand,
+                generalBand: savedListening.generalBand,
+                correctAnswers: savedListening.correctAnswers || [],
+                wrongAnswers: savedListening.wrongAnswers || []
+            });
             setSavedResultId(savedId || null);
             if (mode === "resolving" && savedId) {
                 const comparisonResponse = await axios.get(`/results/compare/${savedId}`, {
@@ -605,10 +676,19 @@ function ListeningTest() {
             console.log("Score saqlandi ✅");
         } catch (err) {
             console.error("Score saqlashda xato:", err.response?.data || err);
+            if (!resultSaved) {
+                setResults(null);
+                setScoreSummary(null);
+                setScoreSaveError(
+                    err.response?.data?.message ||
+                    err.message ||
+                    "The score could not be saved. Please try again."
+                );
+            }
         } finally {
             setSavingScore(false);
         }
-    }, [test, parts, userAnswers, results, mode, solvingAttemptId]);
+    }, [test, parts, userAnswers, results, mode, solvingAttemptId, homeworkId]);
 
     const startAutoTimer = useCallback(() => {
         if (results) return;
@@ -648,6 +728,148 @@ function ListeningTest() {
             autoSubmitTimerRef.current = null;
         }
     }, [id]);
+
+    const hideHighlightMenu = () => {
+        setHighlightMenu((previous) =>
+            previous.visible
+                ? { ...previous, visible: false, target: null }
+                : previous
+        );
+    };
+
+    const handleListeningSelection = () => {
+        const selection = window.getSelection();
+        if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+            hideHighlightMenu();
+            selectionOffsetsRef.current = null;
+            selectionTargetRef.current = null;
+            return;
+        }
+
+        const range = selection.getRangeAt(0);
+        const targets = [
+            {
+                name: "transcript",
+                content: transcriptContentRef.current,
+                wrap: transcriptWrapRef.current,
+            },
+            {
+                name: "questions",
+                content: questionsContentRef.current,
+                wrap: questionsWrapRef.current,
+            },
+        ];
+        const target = targets.find(
+            ({ content }) =>
+                content && content.contains(range.commonAncestorContainer)
+        );
+
+        if (!target) {
+            hideHighlightMenu();
+            selectionOffsetsRef.current = null;
+            selectionTargetRef.current = null;
+            return;
+        }
+
+        const preRange = document.createRange();
+        preRange.selectNodeContents(target.content);
+        preRange.setEnd(range.startContainer, range.startOffset);
+        const start = getFilteredTextLength(target.content, preRange);
+        const end = start + getFilteredTextLength(target.content, range);
+        if (start === end) {
+            hideHighlightMenu();
+            selectionOffsetsRef.current = null;
+            selectionTargetRef.current = null;
+            return;
+        }
+
+        selectionOffsetsRef.current = { start, end };
+        selectionTargetRef.current = target.name;
+
+        const selectionRect = range.getBoundingClientRect();
+        const wrapRect = target.wrap.getBoundingClientRect();
+        setHighlightMenu({
+            visible: true,
+            top: Math.max(
+                selectionRect.top - wrapRect.top + target.wrap.scrollTop - 10,
+                48
+            ),
+            left: Math.max(
+                selectionRect.left -
+                    wrapRect.left +
+                    target.wrap.scrollLeft +
+                    selectionRect.width / 2,
+                8
+            ),
+            target: target.name,
+        });
+    };
+
+    const applyListeningHighlight = (className) => {
+        const target = selectionTargetRef.current;
+        const offsets = selectionOffsetsRef.current;
+        if (!target || !offsets) return;
+
+        setListeningHighlights((previous) => {
+            const next = [...previous];
+            const partHighlights = {
+                ...(next[activePart] || { transcript: [], questions: [] }),
+            };
+            const current = partHighlights[target] || [];
+            const remaining = current.filter(
+                (item) => item.end <= offsets.start || item.start >= offsets.end
+            );
+            if (className) remaining.push({ ...offsets, className });
+            partHighlights[target] = remaining;
+            next[activePart] = partHighlights;
+            return next;
+        });
+
+        hideHighlightMenu();
+        selectionOffsetsRef.current = null;
+        selectionTargetRef.current = null;
+        window.getSelection()?.removeAllRanges();
+    };
+
+    const renderHighlightToolbar = () => (
+        <div
+            className="listening-highlight-toolbar"
+            style={{ top: highlightMenu.top, left: highlightMenu.left }}
+            onMouseDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+            }}
+        >
+            <button
+                className="highlight-btn highlight-yellow-btn"
+                onClick={() => applyListeningHighlight("highlight-yellow")}
+                type="button"
+            >
+                Yellow
+            </button>
+            <button
+                className="highlight-btn highlight-green-btn"
+                onClick={() => applyListeningHighlight("highlight-green")}
+                type="button"
+            >
+                Green
+            </button>
+            <button
+                className="highlight-btn highlight-blue-btn"
+                onClick={() => applyListeningHighlight("highlight-blue")}
+                type="button"
+            >
+                Blue
+            </button>
+            <button
+                className="highlight-btn highlight-remove-btn"
+                onClick={() => applyListeningHighlight("")}
+                type="button"
+            >
+                Remove
+            </button>
+        </div>
+    );
 
     const renderQuestionHTML = (part, partIndex) => {
         const answers = userAnswers[partIndex] || [];
@@ -880,10 +1102,32 @@ function ListeningTest() {
                         {activePartData?.transcript?.trim() && (
                             <div
                                 className="listening-panel listening-transcript"
-                                dangerouslySetInnerHTML={{ __html: activePartData.transcript }}
-                            />
+                                ref={transcriptWrapRef}
+                                onMouseUp={handleListeningSelection}
+                                onKeyUp={handleListeningSelection}
+                                onScroll={hideHighlightMenu}
+                            >
+                                {highlightMenu.visible &&
+                                    highlightMenu.target === "transcript" &&
+                                    renderHighlightToolbar()}
+                                <div
+                                    ref={transcriptContentRef}
+                                    dangerouslySetInnerHTML={{
+                                        __html: activePartData.transcript,
+                                    }}
+                                />
+                            </div>
                         )}
-                        <div className="listening-panel listening-questions">
+                        <div
+                            className="listening-panel listening-questions"
+                            ref={questionsWrapRef}
+                            onMouseUp={handleListeningSelection}
+                            onKeyUp={handleListeningSelection}
+                            onScroll={hideHighlightMenu}
+                        >
+                            {highlightMenu.visible &&
+                                highlightMenu.target === "questions" &&
+                                renderHighlightToolbar()}
                             {partImageUrl && (
                                 <img
                                     className="listening-inline-image"
@@ -891,7 +1135,10 @@ function ListeningTest() {
                                     alt="listening visual"
                                 />
                             )}
-                            <div className="listening-question-text">
+                            <div
+                                className="listening-question-text"
+                                ref={questionsContentRef}
+                            >
                                 {renderQuestionHTML(activePartData, activePart)}
                             </div>
                         </div>
@@ -963,9 +1210,16 @@ function ListeningTest() {
             </div>
 
             {!results ? (
-                <button className="submit-btn" onClick={handleSubmit} disabled={savingScore}>
-                    {savingScore ? "Saving..." : "Javobni yuborish"}
-                </button>
+                <>
+                    <button className="submit-btn" onClick={handleSubmit} disabled={savingScore}>
+                        {savingScore ? "Saving..." : "Javobni yuborish"}
+                    </button>
+                    {scoreSaveError ? (
+                        <p role="alert" style={{ color: "var(--u-danger)" }}>
+                            {scoreSaveError}
+                        </p>
+                    ) : null}
+                </>
             ) : completedResult && !isResultModalOpen ? (
                 <button
                     className="submit-btn"
@@ -1002,7 +1256,7 @@ function ListeningTest() {
                         (() => {
                             setShowResolvingPrompt(false);
                             navigate(
-                                `/listening/audio/${id}?mode=resolving&solvingAttemptId=${savedResultId}`
+                                `/listening/audio/${id}?mode=resolving&solvingAttemptId=${savedResultId}${homeworkId ? `&homeworkId=${encodeURIComponent(homeworkId)}` : ""}`
                             );
                         })()
                     }

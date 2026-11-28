@@ -1,7 +1,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './index.css';
+import './animations.css';
+import './winter.css';
 import App from './App';
+import PlatformAnimations from './PlatformAnimations';
+import Snowfall from './components/Snowfall';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { GoogleOAuthProvider } from '@react-oauth/google';
 
@@ -10,6 +14,7 @@ import SignUp from './Pages/Sign_up/Sign_up';
 import ReadingForm from './Pages/ReadingForm/ReadingForm';
 import Reading from './Pages/Reading/Banner';
 import Navbar from './components/Navbar/Navbar';
+import ScrollToTop from './components/ScrollToTop';
 import Account from './Pages/Account/Account';
 import Select from './Pages/Select/Select';
 import TeacherIn from './Pages/Teacher_up/Teacher_in';
@@ -39,6 +44,8 @@ import { studentRoles } from './utils/authRoutes';
 import Pricing from './Pages/Pricing/Pricing';
 import PaymentSuccess from './Pages/PaymentSuccess/PaymentSuccess';
 import StudentSetup from './Pages/StudentSetup/StudentSetup';
+import TeacherGroups from './Pages/TeacherGroups/TeacherGroups';
+import StudentHomeworkDashboard from './Pages/StudentHomework/StudentHomeworkDashboard';
 
 const googleClientId = process.env.REACT_APP_GOOGLE_CLIENT_ID;
 
@@ -61,8 +68,11 @@ root.render(
       <ThemeProvider>
         <AuthProvider>
           <BrowserRouter>
+            <ScrollToTop />
             <Navbar />
             <App />
+            <PlatformAnimations />
+            <Snowfall />
             <Routes>
               <Route path='/' element={<Home />} />
               <Route path='/read' element={<Reading />} />
@@ -92,8 +102,9 @@ root.render(
               <Route element={<ProtectedRoute roles={studentRoles} />}>
                 <Route path='/student-setup' element={<StudentSetup />} />
                 <Route path='/account' element={<Account />} />
-                <Route path='/dashboard' element={<Account />} />
+                <Route path='/dashboard' element={<StudentHomeworkDashboard />} />
                 <Route path='/results-center' element={<Account />} />
+                <Route path='/homework' element={<StudentHomeworkDashboard />} />
                 <Route path='/reading/:testId' element={<ReadingForm />} />
                 <Route path='/listening/audio/:id' element={<SolvingL />} />
                 <Route path='/writingpage/:id' element={<WritingPage />} />
@@ -103,6 +114,9 @@ root.render(
                 <Route path='/teachacc' element={<TeachAcc />} />
                 <Route path='/students' element={<Students />} />
                 <Route path='/selectt' element={<SelectT />} />
+                <Route path='/guruhlar' element={<TeacherGroups />} />
+                <Route path='/guruhlar/:groupId' element={<TeacherGroups />} />
+                <Route path='/guruhlar/:groupId/:lessonDay' element={<TeacherGroups />} />
               </Route>
 
               <Route element={<ProtectedRoute roles={['admin']} />}>

@@ -1,4 +1,4 @@
-export const TELEGRAM_USERNAME = "Rakhimov_dev23";
+export const TELEGRAM_USERNAME = "Rakhimov_coder";
 export const TELEGRAM_UPGRADE_MESSAGE =
     "Hello, I want to upgrade my BandUp account to PRO.";
 
@@ -50,8 +50,8 @@ export const getPlanSummary = (user) => {
 };
 
 export const PRO_DURATION_OPTIONS = [
-    { value: "one_week", label: "1 week PRO" },
-    { value: "two_weeks", label: "2 weeks PRO" },
-    { value: "three_weeks", label: "3 weeks PRO" },
-    { value: "one_month", label: "1 month PRO" },
+    { value: "one_week", label: "1 week PRO", price: "10 000 so'm" },
+    { value: "two_weeks", label: "2 weeks PRO", price: "20 000 so'm" },
+    { value: "three_weeks", label: "3 weeks PRO", price: "30 000 so'm" },
+    { value: "one_month", label: "1 month PRO", price: "40 000 so'm" },
 ];

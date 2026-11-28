@@ -1,7 +1,20 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { GoogleLogin } from "@react-oauth/google";
 
 function GoogleAuthButton({ onSuccess, onError }) {
+    const [buttonWidth, setButtonWidth] = useState(() =>
+        Math.min(400, Math.max(200, window.innerWidth - 48))
+    );
+
+    useEffect(() => {
+        const updateButtonWidth = () => {
+            setButtonWidth(Math.min(400, Math.max(200, window.innerWidth - 48)));
+        };
+
+        window.addEventListener("resize", updateButtonWidth);
+        return () => window.removeEventListener("resize", updateButtonWidth);
+    }, []);
+
     if (!process.env.REACT_APP_GOOGLE_CLIENT_ID) {
         return (
             <div className="auth-helper-text">
@@ -19,7 +32,7 @@ function GoogleAuthButton({ onSuccess, onError }) {
                 shape="pill"
                 theme="outline"
                 size="large"
-                width="100%"
+                width={buttonWidth}
             />
         </div>
     );

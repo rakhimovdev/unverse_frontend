@@ -243,9 +243,67 @@
   white-space: pre-wrap;
 }
 
+.editor-box .highlight-bold,
+.listening-preview .highlight-bold {
+  font-weight: 800;
+}
+
+.editor-box .highlight-large,
+.listening-preview .highlight-large {
+  font-size: 1.3em;
+  font-weight: 700;
+}
+
 .editor-box:empty::before {
   content: attr(data-placeholder);
   color: var(--u-muted);
+}
+
+.listening-format-toolbar {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--u-border);
+  border-radius: 8px;
+  background: var(--u-surface);
+  box-shadow: var(--u-shadow-strong);
+}
+
+.listening-format-toolbar button {
+  padding: 5px 9px;
+  border: 1px solid var(--u-border);
+  border-radius: 6px;
+  background: var(--u-control-bg);
+  color: var(--u-control-text);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.listening-format-toolbar button:hover {
+  background: var(--u-tint);
+}
+
+.listening-text-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  color: var(--u-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.listening-text-color input {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--u-border);
+  border-radius: 5px;
+  background: var(--u-control-bg);
+  cursor: pointer;
 }
 
 .editor-box table {

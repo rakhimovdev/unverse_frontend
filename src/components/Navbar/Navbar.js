@@ -1,17 +1,22 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { FiMoon, FiSun } from "react-icons/fi";
+import { Menu, Snowflake, X } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { useTheme } from "../../context/ThemeContext";
 import { getStoredRole, getStoredToken } from "../../utils/authStorage";
 import { isAuthExperiencePath, resolveDashboardPath } from "../../utils/authRoutes";
 import { getPlanSummary } from "../../utils/subscription";
+import { getSnowEnabled, setSnowEnabled } from "../../utils/snow";
 import "./Navbar.css";
 
 const Navbar = () => {
     const { token: authToken, user, logout } = useAuth();
     const { isDark, toggleTheme } = useTheme();
     const location = useLocation();
+    const [isScrolled, setIsScrolled] = useState(false);
+    const [snowEnabled, setSnowEnabledState] = useState(getSnowEnabled);
+    const [menuOpen, setMenuOpen] = useState(false);
     const token = authToken || getStoredToken();
     const role = user?.role || getStoredRole();
     const isLoggedIn = !!token;
@@ -28,6 +33,30 @@ const Navbar = () => {
         .join("")
         .toUpperCase();
 
+    useEffect(() => {
+        let frame = null;
+        const updateScrollState = () => {
+            if (frame != null) return;
+            frame = window.requestAnimationFrame(() => {
+                setIsScrolled(window.scrollY > 24);
+                frame = null;
+            });
+        };
+        updateScrollState();
+        window.addEventListener("scroll", updateScrollState, { passive: true });
+        return () => {
+            window.removeEventListener("scroll", updateScrollState);
+            if (frame != null) window.cancelAnimationFrame(frame);
+        };
+    }, []);
+
+    useEffect(() => {
+        const syncSnowPreference = (event) =>
+            setSnowEnabledState(Boolean(event.detail?.enabled));
+        window.addEventListener("bandup-snow-toggle", syncSnowPreference);
+        return () => window.removeEventListener("bandup-snow-toggle", syncSnowPreference);
+    }, []);
+
     if (isAuthExperiencePath(location.pathname)) {
         return null;
     }
@@ -38,7 +67,13 @@ const Navbar = () => {
     };
 
     return (
-        <nav className="site-nav">
+        <nav
+            className={`site-nav ${
+                location.pathname === "/" ? "site-nav--home" : ""
+            } ${isScrolled ? "site-nav--scrolled" : ""} ${
+                menuOpen ? "site-nav--menu-open" : ""
+            }`}
+        >
             <div className="site-nav__inner">
                 <Link className="brand" to="/">
                     <span className="brand-mark">
@@ -55,18 +90,41 @@ const Navbar = () => {
                     </div>
                 </Link>
 
-                <ul className="site-nav__links">
+                <button
+                    type="button"
+                    className="site-nav__toggle"
+                    onClick={() => setMenuOpen((open) => !open)}
+                    aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
+                    aria-expanded={menuOpen}
+                    aria-controls="site-navigation"
+                >
+                    {menuOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
+                </button>
+
+                <ul className="site-nav__links" id="site-navigation">
                     <li>
-                        <Link className="site-nav__link" to="/">Home</Link>
+                        <Link
+                            className={`site-nav__link ${location.pathname === "/" ? "site-nav__link--active" : ""}`}
+                            to="/"
+                        >Home</Link>
                     </li>
                     <li>
-                        <Link className="site-nav__link" to="/read">Reading</Link>
+                        <Link
+                            className={`site-nav__link ${location.pathname === "/read" || location.pathname.startsWith("/reading/") ? "site-nav__link--active" : ""}`}
+                            to="/read"
+                        >Reading</Link>
                     </li>
                     <li>
-                        <Link className="site-nav__link" to="/audio">Listening</Link>
+                        <Link
+                            className={`site-nav__link ${location.pathname === "/audio" || location.pathname.startsWith("/listening/") ? "site-nav__link--active" : ""}`}
+                            to="/audio"
+                        >Listening</Link>
                     </li>
                     <li>
-                        <Link className="site-nav__link" to="/writingform">Writing</Link>
+                        <Link
+                            className={`site-nav__link ${location.pathname === "/writingform" || location.pathname.startsWith("/writingpage/") ? "site-nav__link--active" : ""}`}
+                            to="/writingform"
+                        >Writing</Link>
                     </li>
                     <li>
                         <button
@@ -79,6 +137,16 @@ const Navbar = () => {
                 </ul>
 
                 <div className="site-nav__actions">
+                    <button
+                        type="button"
+                        className="nav-btn nav-btn--ghost nav-btn--icon nav-btn--snow"
+                        onClick={() => setSnowEnabled(!snowEnabled)}
+                        aria-label={snowEnabled ? "Turn snowfall off" : "Turn snowfall on"}
+                        aria-pressed={snowEnabled}
+                        title={snowEnabled ? "Turn snowfall off" : "Turn snowfall on"}
+                    >
+                        <Snowflake aria-hidden="true" />
+                    </button>
                     <button
                         type="button"
                         className="nav-btn nav-btn--ghost nav-btn--icon"
@@ -148,6 +216,12 @@ const Navbar = () => {
                                         Your Students
                                     </Link>
                                 </>
+                            )}
+
+                            {role !== "teacher" && role !== "admin" && (
+                                <Link className="nav-btn nav-btn--ghost" to="/results-center">
+                                    Past Results
+                                </Link>
                             )}
                         </div>
                     )}

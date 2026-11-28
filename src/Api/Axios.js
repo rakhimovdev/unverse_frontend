@@ -10,7 +10,7 @@ Api.interceptors.request.use((config) => {
     if (token && !config.headers?.Authorization) {
         config.headers = {
             ...config.headers,
-            Authorization: `Bearer ${token}`
+            Authorization: "Bearer " + token
         };
     }
 

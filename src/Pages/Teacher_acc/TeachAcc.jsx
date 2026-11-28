@@ -8,6 +8,9 @@ function TeachAcc() {
                 <Link to="/students">
                     <button>Your Students</button>
                 </Link>
+                <Link to="/guruhlar">
+                    <button>Guruhlar</button>
+                </Link>
                 <Link to="/selectt">
                     <button>Add New Test</button>
                 </Link>

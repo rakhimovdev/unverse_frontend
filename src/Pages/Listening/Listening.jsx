@@ -613,8 +613,11 @@ function ListeningTest() {
     const [showPreview, setShowPreview] = useState(false);
     const [copiedKey, setCopiedKey] = useState(null);
     const [saving, setSaving] = useState(false);
+    const [formatToolbar, setFormatToolbar] = useState(null);
+    const [textColor, setTextColor] = useState("#111827");
 
     const questionEditorRef = useRef(null);
+    const formatRangeRef = useRef(null);
 
     const currentPart = parts[activePart] || createEmptyPart();
 
@@ -658,6 +661,89 @@ function ListeningTest() {
             questionHtml: html,
             questions: syncQuestions(html, currentPart.questions),
         });
+    };
+
+    const handleFormatSelection = () => {
+        const selection = window.getSelection();
+        const editor = questionEditorRef.current;
+        if (!selection || !editor || selection.rangeCount === 0) {
+            formatRangeRef.current = null;
+            setFormatToolbar(null);
+            return;
+        }
+
+        const range = selection.getRangeAt(0);
+        if (range.collapsed || !editor.contains(range.commonAncestorContainer)) {
+            formatRangeRef.current = null;
+            setFormatToolbar(null);
+            return;
+        }
+
+        formatRangeRef.current = range.cloneRange();
+        const rect = range.getBoundingClientRect();
+        setFormatToolbar({
+            top: Math.max(8, rect.top - 42),
+            left: Math.max(8, rect.left),
+        });
+    };
+
+    const applyTextFormat = (type) => {
+        const range = formatRangeRef.current;
+        if (!range || !questionEditorRef.current?.contains(range.commonAncestorContainer)) {
+            setFormatToolbar(null);
+            return;
+        }
+
+        if (type === "normal") {
+            let node = range.commonAncestorContainer;
+            if (node.nodeType === 3) node = node.parentNode;
+
+            while (node && node !== questionEditorRef.current) {
+                if (
+                    node.classList &&
+                    (node.classList.contains("highlight-bold") ||
+                        node.classList.contains("highlight-large") ||
+                        node.style?.color)
+                ) {
+                    const parent = node.parentNode;
+                    while (node.firstChild) {
+                        parent.insertBefore(node.firstChild, node);
+                    }
+                    parent.removeChild(node);
+                    node = parent;
+                    continue;
+                }
+                node = node.parentNode;
+            }
+        } else {
+            const span = document.createElement("span");
+            span.className =
+                type === "bold" ? "highlight-bold" : "highlight-large";
+            span.appendChild(range.extractContents());
+            range.insertNode(span);
+        }
+
+        window.getSelection()?.removeAllRanges();
+        formatRangeRef.current = null;
+        setFormatToolbar(null);
+        handleQuestionInput();
+    };
+
+    const applyTextColor = (color) => {
+        const range = formatRangeRef.current;
+        if (!range || !questionEditorRef.current?.contains(range.commonAncestorContainer)) {
+            setFormatToolbar(null);
+            return;
+        }
+
+        const span = document.createElement("span");
+        span.style.color = color;
+        span.appendChild(range.extractContents());
+        range.insertNode(span);
+        window.getSelection()?.removeAllRanges();
+        formatRangeRef.current = null;
+        setFormatToolbar(null);
+        handleQuestionInput();
     };
 
     const insertHtml = (html) => {
@@ -1162,10 +1248,53 @@ function ListeningTest() {
                             ref={questionEditorRef}
                             contentEditable
                             onInput={handleQuestionInput}
+                            onMouseUp={handleFormatSelection}
+                            onKeyUp={handleFormatSelection}
                             data-placeholder="Savollar matnini yozing va tokenlardan foydalaning..."
                         />
                     </div>
                 </div>
+
+                {formatToolbar && (
+                    <div
+                        className="listening-format-toolbar"
+                        style={formatToolbar}
+                    >
+                        <button
+                            type="button"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => applyTextFormat("normal")}
+                        >
+                            Normal
+                        </button>
+                        <button
+                            type="button"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => applyTextFormat("bold")}
+                        >
+                            Bold
+                        </button>
+                        <button
+                            type="button"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => applyTextFormat("large")}
+                        >
+                            Large
+                        </button>
+                        <label className="listening-text-color">
+                            Color
+                            <input
+                                type="color"
+                                aria-label="Text color"
+                                value={textColor}
+                                onChange={(event) => {
+                                    setTextColor(event.target.value);
+                                    applyTextColor(event.target.value);
+                                }}
+                            />
+                        </label>
+                    </div>
+                )}
 
                 <div className="preview-toggle">
                     <button

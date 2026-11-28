@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { FaClock } from "react-icons/fa6";
+import {
+    FiMaximize,
+    FiMinimize,
+    FiPause,
+    FiPlay,
+    FiRotateCcw,
+} from "react-icons/fi";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 
 import axios from "../../Api/Axios";
@@ -495,17 +502,28 @@ function ReadingForm() {
     const query = new URLSearchParams(location.search);
     const mode = query.get("mode") === "resolving" ? "resolving" : "solving";
     const solvingAttemptId = query.get("solvingAttemptId");
+    const homeworkId = query.get("homeworkId") || "";
     const token = localStorage.getItem("token");
 
     /* ================= STATE ================= */
 
     const [test, setTest] = useState(null);
+    const [loadError, setLoadError] = useState("");
     const [activePassage, setActivePassage] = useState(0);
     const [userAnswers, setUserAnswers] = useState([]);
     const [secondsLeft, setSecondsLeft] = useState(3600);
+    const [isTimerPaused, setIsTimerPaused] = useState(false);
+    const [isFullscreen, setIsFullscreen] = useState(false);
+    const [fullscreenError, setFullscreenError] = useState("");
+    const [panelWidth, setPanelWidth] = useState(50);
+    const [activeQuestion, setActiveQuestion] = useState(0);
+    const [navigationKey, setNavigationKey] = useState(0);
+    const [hasChecked, setHasChecked] = useState(false);
+    const [displayedScore, setDisplayedScore] = useState(0);
     const [scoreResult, setScoreResult] = useState(null);
     const [isResultModalOpen, setIsResultModalOpen] = useState(false);
     const [savingScore, setSavingScore] = useState(false);
+    const [scoreSaveError, setScoreSaveError] = useState("");
     const [showResolvingPrompt, setShowResolvingPrompt] = useState(false);
     const [savedResultId, setSavedResultId] = useState(null);
     const [comparison, setComparison] = useState(null);
@@ -523,12 +541,16 @@ function ReadingForm() {
     const readingContentRef = useRef(null);
     const questionWrapRef = useRef(null);
     const questionContentRef = useRef(null);
+    const testWrapperRef = useRef(null);
+    const splitterRef = useRef(null);
+    const pendingQuestionRef = useRef(null);
     const selectionOffsetsRef = useRef(null);
     const selectionTargetRef = useRef(null);
 
     /* ================= LOAD TEST ================= */
 
     useEffect(() => {
+        setLoadError("");
         axios
             .get(`/test/${testId}`, {
                 headers: token ? { Authorization: `Bearer ${token}` } : {}
@@ -546,6 +568,9 @@ function ReadingForm() {
 
                 setUserAnswers(answers);
                 setSecondsLeft(3600);
+                setIsTimerPaused(false);
+                setActiveQuestion(0);
+                setHasChecked(false);
                 setScoreResult(null);
                 setIsResultModalOpen(false);
                 setShowResolvingPrompt(false);
@@ -553,6 +578,11 @@ function ReadingForm() {
             })
             .catch((err) => {
                 console.log("LOAD ERROR:", err.response?.data || err);
+                setLoadError(
+                    err.response?.data?.message ||
+                    err.message ||
+                    "The reading test could not be loaded."
+                );
             });
     }, [testId, token, mode]);
 
@@ -590,14 +620,61 @@ function ReadingForm() {
     /* ================= TIMER ================= */
 
     useEffect(() => {
-        if (mode === "resolving" || secondsLeft <= 0) return;
+        if (mode === "resolving" || secondsLeft <= 0 || isTimerPaused) return;
 
         const timer = setInterval(() => {
             setSecondsLeft((prev) => prev - 1);
         }, 1000);
 
         return () => clearInterval(timer);
-    }, [secondsLeft, mode]);
+    }, [secondsLeft, mode, isTimerPaused]);
+
+    useEffect(() => {
+        const target = scoreResult?.totalCorrect || 0;
+        if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+            setDisplayedScore(target);
+            return undefined;
+        }
+
+        let frame;
+        const startedAt = performance.now();
+        const duration = 550;
+        const animate = (now) => {
+            const progress = Math.min(1, (now - startedAt) / duration);
+            setDisplayedScore(Math.round(target * progress));
+            if (progress < 1) frame = requestAnimationFrame(animate);
+        };
+        frame = requestAnimationFrame(animate);
+        return () => cancelAnimationFrame(frame);
+    }, [scoreResult]);
+
+    useEffect(() => {
+        const handleFullscreenChange = () => {
+            setIsFullscreen(document.fullscreenElement === testWrapperRef.current);
+        };
+        document.addEventListener("fullscreenchange", handleFullscreenChange);
+        return () =>
+            document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    }, []);
+
+    useEffect(() => {
+        const pending = pendingQuestionRef.current;
+        if (pending == null || pending.passage !== activePassage) return undefined;
+
+        const timeout = window.setTimeout(() => {
+            const anchor = questionContentRef.current?.querySelector(
+                `[data-question-index="${pending.index}"]`
+            );
+            if (!anchor) return;
+
+            anchor.scrollIntoView({ behavior: "smooth", block: "center" });
+            const focusTarget = anchor.querySelector("input:not([type=checkbox]):not([type=radio]), select, input[type=checkbox], input[type=radio]");
+            focusTarget?.focus({ preventScroll: true });
+            setActiveQuestion(pending.index);
+            pendingQuestionRef.current = null;
+        }, 60);
+        return () => window.clearTimeout(timeout);
+    }, [activePassage, navigationKey]);
 
     /* ================= FORMAT TIME ================= */
 
@@ -616,6 +693,138 @@ function ReadingForm() {
             return copy;
         });
     }, [activePassage]);
+
+    const questionCounts = useMemo(
+        () =>
+            (test?.passages || []).map((item) =>
+                getQuestionDefs(item.testText || "").length
+            ),
+        [test]
+    );
+
+    const questionOffsets = useMemo(() => {
+        let total = 0;
+        return questionCounts.map((count) => {
+            const offset = total;
+            total += count;
+            return offset;
+        });
+    }, [questionCounts]);
+
+    const navigateToQuestion = useCallback((passageIndex, questionIndex) => {
+        pendingQuestionRef.current = {
+            passage: passageIndex,
+            index: questionIndex,
+        };
+        setActiveQuestion(questionIndex);
+        setNavigationKey((key) => key + 1);
+        if (passageIndex !== activePassage) setActivePassage(passageIndex);
+    }, [activePassage]);
+
+    const moveQuestion = (direction) => {
+        const count = questionCounts[activePassage] || 0;
+        let nextPassage = activePassage;
+        let nextQuestion = activeQuestion + direction;
+
+        if (nextQuestion < 0 && activePassage > 0) {
+            nextPassage -= 1;
+            nextQuestion = (questionCounts[nextPassage] || 1) - 1;
+        } else if (nextQuestion >= count && activePassage < questionCounts.length - 1) {
+            nextPassage += 1;
+            nextQuestion = 0;
+        }
+
+        if (nextQuestion >= 0 && nextQuestion < (questionCounts[nextPassage] || 0)) {
+            navigateToQuestion(nextPassage, nextQuestion);
+        }
+    };
+
+    const getQuestionStatus = useCallback((passageIndex, questionIndex) => {
+        if (!hasChecked) return "";
+        const questionMeta = test?.passages?.[passageIndex]?.questions?.[questionIndex] || {};
+        const correctValue =
+            questionMeta.value ||
+            (Array.isArray(questionMeta.answer) ? questionMeta.answer.join(" / ") : "") ||
+            "";
+        if (!correctValue.trim()) return "unanswered";
+
+        const value = userAnswers[passageIndex]?.[questionIndex] || "";
+        if (!String(value).trim()) return "unanswered";
+
+        const definition = getQuestionDefs(
+            test?.passages?.[passageIndex]?.testText || ""
+        )[questionIndex];
+        const weight = definition?.type === "multi" ? definition.max || 1 : 1;
+        const earned = definition?.type === "multi"
+            ? Math.min(getMultiScore(value, correctValue), weight)
+            : isCorrectAnswer(value, correctValue) ? 1 : 0;
+        return earned === weight ? "correct" : "wrong";
+    }, [hasChecked, test, userAnswers]);
+
+    const getCorrectValue = useCallback((passageIndex, questionIndex) => {
+        const questionMeta =
+            test?.passages?.[passageIndex]?.questions?.[questionIndex] || {};
+        return questionMeta.value ||
+            (Array.isArray(questionMeta.answer) ? questionMeta.answer.join(" / ") : "") ||
+            "";
+    }, [test]);
+
+    const getAnsweredCount = useCallback(
+        (passageIndex) =>
+            (userAnswers[passageIndex] || []).filter((answer) =>
+                String(answer || "").trim()
+            ).length,
+        [userAnswers]
+    );
+
+    const toggleFullscreen = async () => {
+        const wrapper = testWrapperRef.current;
+        if (!wrapper) return;
+        try {
+            setFullscreenError("");
+            if (document.fullscreenElement) {
+                await document.exitFullscreen();
+            } else if (wrapper.requestFullscreen) {
+                await wrapper.requestFullscreen();
+            } else {
+                setFullscreenError("Fullscreen is not supported by this browser.");
+            }
+        } catch (error) {
+            setFullscreenError(error.message || "Could not change fullscreen mode.");
+        }
+    };
+
+    const restartTimer = () => {
+        startedAtRef.current = new Date();
+        setSecondsLeft(3600);
+        setIsTimerPaused(false);
+    };
+
+    const retryAnswers = () => {
+        setHasChecked(false);
+        setScoreResult(null);
+        setScoreSaveError("");
+        setIsResultModalOpen(false);
+        setShowResolvingPrompt(false);
+        setComparison(null);
+    };
+
+    const startResize = (event) => {
+        event.preventDefault();
+        const wrapper = splitterRef.current?.parentElement;
+        if (!wrapper) return;
+        const bounds = wrapper.getBoundingClientRect();
+        const updateWidth = (moveEvent) => {
+            const nextWidth = ((moveEvent.clientX - bounds.left) / bounds.width) * 100;
+            setPanelWidth(Math.min(68, Math.max(32, nextWidth)));
+        };
+        const stopResize = () => {
+            window.removeEventListener("pointermove", updateWidth);
+            window.removeEventListener("pointerup", stopResize);
+        };
+        window.addEventListener("pointermove", updateWidth);
+        window.addEventListener("pointerup", stopResize, { once: true });
+    };
 
     const calculateScores = () => {
         if (!test) {
@@ -734,13 +943,23 @@ function ReadingForm() {
 
     const handleSubmit = async () => {
         if (!test) return;
+        setHasChecked(true);
         const result = calculateScores();
-        setScoreResult(result);
-        if (!result.hasAnswerKey) return;
+        if (!result.hasAnswerKey) {
+            setScoreResult(result);
+            return;
+        }
 
         const token = localStorage.getItem("token");
-        if (!token) return;
+        if (!token) {
+            setScoreResult(null);
+            setScoreSaveError("Sign in to submit and view the authoritative score.");
+            return;
+        }
 
+        let resultSaved = false;
+        setScoreResult(null);
+        setScoreSaveError("");
         try {
             setSavingScore(true);
             const attemptKey = createAttemptKey("reading", test._id);
@@ -748,39 +967,37 @@ function ReadingForm() {
                 "/score/add",
                 {
                     testId: test._id,
-                    score: result.totalCorrect,
+                    homeworkId: homeworkId || undefined,
                     attemptKey,
                     mode,
                     solvingAttemptId: mode === "resolving" ? solvingAttemptId : undefined,
                     startedAt: startedAtRef.current.toISOString(),
                     completedAt: new Date().toISOString(),
                     timeSpent: Math.round((Date.now() - startedAtRef.current.getTime()) / 1000),
-                    answers: userAnswers,
-                    readingDetails: {
-                        passageScores: result.passageResults.map((item, index) => ({
-                            label: `Passage ${index + 1}`,
-                            correct: item.correct,
-                            total: item.total
-                        })),
-                        rawScore: result.totalCorrect,
-                        rawTotal: result.totalQuestions,
-                        academicBand:
-                            typeof result.academicBand === "number"
-                                ? result.academicBand
-                                : null,
-                        generalBand:
-                            typeof result.generalBand === "number"
-                                ? result.generalBand
-                                : null,
-                        correctAnswers: result.correctAnswers,
-                        wrongAnswers: result.wrongAnswers
-                    }
+                    answers: userAnswers
                 },
                 {
                     headers: { Authorization: `Bearer ${token}` }
                 }
             );
             const savedId = response.data?.result?._id;
+            const savedReading = response.data?.result?.reading;
+            if (!savedReading) throw new Error("The server did not return the saved Reading result.");
+            resultSaved = true;
+            setScoreResult({
+                ...result,
+                totalCorrect: savedReading.rawScore,
+                totalQuestions: savedReading.rawTotal,
+                passageResults: savedReading.passageScores,
+                academicBand: savedReading.academicBand ?? "N/A",
+                generalBand: savedReading.generalBand ?? "N/A",
+                correctAnswers: savedReading.correctAnswers || [],
+                wrongAnswers: savedReading.wrongAnswers || [],
+                hasAnswerKey: [
+                    ...(savedReading.correctAnswers || []),
+                    ...(savedReading.wrongAnswers || [])
+                ].some((item) => Boolean(item.correctAnswer))
+            });
             setSavedResultId(savedId || null);
             if (mode === "resolving" && savedId) {
                 const comparisonResponse = await axios.get(`/results/compare/${savedId}`, {
@@ -792,6 +1009,14 @@ function ReadingForm() {
             if (mode === "solving" && savedId) setShowResolvingPrompt(true);
         } catch (err) {
             console.error("Score save error:", err.response?.data || err);
+            if (!resultSaved) {
+                setScoreResult(null);
+                setScoreSaveError(
+                    err.response?.data?.message ||
+                    err.message ||
+                    "The score could not be saved. Please try again."
+                );
+            }
         } finally {
             setSavingScore(false);
         }
@@ -841,11 +1066,33 @@ function ReadingForm() {
             parseToken,
             rootKey: `reading-${activePassage}`,
             renderToken: ({ parsed, currentIndex, key }) => {
-                if (parsed.kind === "input") {
+                const decorateQuestion = (content) => {
+                    const status = getQuestionStatus(activePassage, currentIndex);
+                    const correctValue = getCorrectValue(activePassage, currentIndex);
                     return (
-                        <input
+                        <span
                             key={key}
+                            className={`reading-question-anchor ${
+                                status ? `reading-question-anchor--${status}` : ""
+                            } ${activeQuestion === currentIndex ? "is-current" : ""}`}
+                            data-question-index={currentIndex}
+                            data-status={status || undefined}
+                        >
+                            {content}
+                            {hasChecked && status !== "correct" && correctValue ? (
+                                <small className="reading-correct-answer">
+                                    Correct answer: {correctValue}
+                                </small>
+                            ) : null}
+                        </span>
+                    );
+                };
+
+                if (parsed.kind === "input") {
+                    return decorateQuestion(
+                        <input
                             value={userAnswers[activePassage]?.[currentIndex] || ""}
+                            disabled={hasChecked}
                             onChange={(e) => handleChange(e.target.value, currentIndex)}
                         />
                     );
@@ -856,8 +1103,8 @@ function ReadingForm() {
                         userAnswers[activePassage]?.[currentIndex]
                     );
 
-                    return (
-                        <span key={key} className="preview-multi">
+                    return decorateQuestion(
+                        <span className="preview-multi">
                             {parsed.options.map((opt, optIndex) => {
                                 const checked = selected.some(
                                     (item) => item.toLowerCase() === opt.toLowerCase()
@@ -868,6 +1115,7 @@ function ReadingForm() {
                                         <input
                                             type="checkbox"
                                             checked={checked}
+                                            disabled={hasChecked}
                                             onChange={() =>
                                                 handleChange(
                                                     toggleMultiValue(
@@ -890,10 +1138,10 @@ function ReadingForm() {
                 }
 
                 if (parsed.kind === "select") {
-                    return (
+                    return decorateQuestion(
                         <select
-                            key={key}
                             value={userAnswers[activePassage]?.[currentIndex] || ""}
+                            disabled={hasChecked}
                             onChange={(e) => handleChange(e.target.value, currentIndex)}
                         >
                             {parsed.includeEmpty !== false ? (
@@ -911,14 +1159,15 @@ function ReadingForm() {
                 }
 
                 if (parsed.kind === "radio") {
-                    return (
-                        <span key={key}>
+                    return decorateQuestion(
+                        <span>
                             {parsed.options.map((opt, optIndex) => (
                                 <label key={`radio-${currentIndex}-${optIndex}`}>
                                     <input
                                         type="radio"
                                         name={`radio-${activePassage}-${currentIndex}`}
                                         value={opt}
+                                        disabled={hasChecked}
                                         checked={
                                             userAnswers[activePassage]?.[currentIndex] === opt
                                         }
@@ -936,7 +1185,16 @@ function ReadingForm() {
                 return null;
             },
         });
-    }, [passage?.testText, activePassage, userAnswers, handleChange]);
+    }, [
+        passage?.testText,
+        activePassage,
+        activeQuestion,
+        userAnswers,
+        hasChecked,
+        handleChange,
+        getQuestionStatus,
+        getCorrectValue,
+    ]);
 
     const completedResult = useMemo(() => {
         if (!scoreResult || !test) return null;
@@ -964,7 +1222,29 @@ function ReadingForm() {
 
     /* ================= SAFE CHECK ================= */
 
-    if (!test) return <p>Loading...</p>;
+    if (!test) {
+        return (
+            <div className="reading-loading" aria-busy={!loadError} role={loadError ? "alert" : "status"}>
+                {loadError ? (
+                    <>
+                        <p>{loadError}</p>
+                        <button type="button" className="submit-btn" onClick={() => window.location.reload()}>
+                            Reload test
+                        </button>
+                    </>
+                ) : (
+                    <>
+                        <div className="reading-loading__line platform-skeleton" />
+                        <div className="reading-loading__panels">
+                            <div className="platform-skeleton" />
+                            <div className="platform-skeleton" />
+                        </div>
+                        <div className="reading-loading__footer platform-skeleton" />
+                    </>
+                )}
+            </div>
+        );
+    }
     /* ================= HIGHLIGHTS ================= */
 
     const hideHighlightMenu = () => {
@@ -1164,33 +1444,82 @@ function ReadingForm() {
     /* ================= UI ================= */
 
     return (
-        <div className="readingform-blue">
-            {/* HEADER */}
+        <div
+            className="readingform-blue"
+            ref={testWrapperRef}
+            style={{ "--reading-pane-width": `${panelWidth}%` }}
+        >
             <header className="reading-header">
-                <h1>{test.name}</h1>
-
-                <div className="timer">
-                    <FaClock />
-                    {mode === "resolving" ? "No Time Limit" : formatTime(secondsLeft)}
+                <div className="reading-header__title">
+                    <span className="reading-header__eyebrow">IELTS Reading Test</span>
+                    <h1>{test.name}</h1>
+                </div>
+                <div className="reading-header__controls">
+                    <div
+                        className={`timer ${
+                            secondsLeft < 300 ? "timer--urgent" : secondsLeft < 600 ? "timer--warning" : ""
+                        }`}
+                        aria-live="off"
+                    >
+                        <FaClock aria-hidden="true" />
+                        {mode === "resolving" ? "No Time Limit" : formatTime(secondsLeft)}
+                        {isTimerPaused && mode !== "resolving" ? (
+                            <span className="timer__paused">Paused</span>
+                        ) : null}
+                    </div>
+                    {mode !== "resolving" ? (
+                        <>
+                            <button
+                                type="button"
+                                className="test-icon-button"
+                                onClick={() => setIsTimerPaused((paused) => !paused)}
+                                aria-label={isTimerPaused ? "Resume timer" : "Pause timer"}
+                                title={isTimerPaused ? "Resume timer" : "Pause timer"}
+                            >
+                                {isTimerPaused ? <FiPlay /> : <FiPause />}
+                            </button>
+                            <button
+                                type="button"
+                                className="test-icon-button"
+                                onClick={restartTimer}
+                                aria-label="Restart timer"
+                                title="Restart timer"
+                            >
+                                <FiRotateCcw />
+                            </button>
+                        </>
+                    ) : null}
+                    <button
+                        type="button"
+                        className="test-icon-button"
+                        onClick={toggleFullscreen}
+                        aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                        title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                    >
+                        {isFullscreen ? <FiMinimize /> : <FiMaximize />}
+                    </button>
                 </div>
             </header>
 
-            {/* PASSAGE TABS */}
-            <div className="passage-tabs">
-                {test.passages.map((_, i) => (
-                    <button
-                        key={i}
-                        className={activePassage === i ? "active" : ""}
-                        onClick={() => setActivePassage(i)}
-                    >
-                        Passage {i + 1}
-                    </button>
-                ))}
+            {fullscreenError ? (
+                <p className="reading-error" role="alert">{fullscreenError}</p>
+            ) : null}
+
+            <div className="part-instructions" key={`part-${activePassage}`}>
+                <strong>Part {activePassage + 1}</strong>
+                <span>
+                    {questionCounts[activePassage]
+                        ? `Read the text and answer questions ${
+                            (questionOffsets[activePassage] || 0) + 1
+                        }–${
+                            (questionOffsets[activePassage] || 0) +
+                            questionCounts[activePassage]
+                        }.`
+                        : "Read the text and answer the questions."}
+                </span>
             </div>
 
-            {/* CONTENT */}
             <div className="container-blue">
-                {/* READING TEXT */}
                 <div
                     className="reading-half"
                     ref={readingWrapRef}
@@ -1198,50 +1527,187 @@ function ReadingForm() {
                     onKeyUp={handleSelection}
                     onScroll={hideHighlightMenu}
                 >
-                    {highlightMenu.visible &&
-                        highlightMenu.target === "reading" &&
-                        renderHighlightToolbar()}
+                    {highlightMenu.visible && highlightMenu.target === "reading"
+                        ? renderHighlightToolbar()
+                        : null}
                     <div
                         className="reading-content"
                         ref={readingContentRef}
+                        key={`reading-${activePassage}`}
                     />
                 </div>
 
-                {/* QUESTIONS */}
                 <div
+                    className="reading-splitter"
+                    ref={splitterRef}
+                    role="separator"
+                    aria-label="Resize passage and questions"
+                    aria-orientation="vertical"
+                    aria-valuenow={Math.round(panelWidth)}
+                    tabIndex={0}
+                    onPointerDown={startResize}
+                    onKeyDown={(event) => {
+                        if (event.key === "ArrowLeft") setPanelWidth((width) => Math.max(32, width - 2));
+                        if (event.key === "ArrowRight") setPanelWidth((width) => Math.min(68, width + 2));
+                    }}
+                />
+
+                <section
                     className="test-half"
-                    ref={questionWrapRef}
-                    onMouseUp={handleSelection}
-                    onKeyUp={handleSelection}
-                    onScroll={hideHighlightMenu}
+                    aria-label="Reading questions"
+                    onFocusCapture={(event) => {
+                        const anchor = event.target.closest("[data-question-index]");
+                        if (anchor) setActiveQuestion(Number(anchor.dataset.questionIndex));
+                    }}
                 >
-                    {highlightMenu.visible &&
-                        highlightMenu.target === "questions" &&
-                        renderHighlightToolbar()}
-                    <div className="question-content" ref={questionContentRef}>
-                        {questionNodes}
+                    <div
+                        className="question-scroll"
+                        ref={questionWrapRef}
+                        onMouseUp={handleSelection}
+                        onKeyUp={handleSelection}
+                        onScroll={hideHighlightMenu}
+                    >
+                        {highlightMenu.visible && highlightMenu.target === "questions"
+                            ? renderHighlightToolbar()
+                            : null}
+                        <div
+                            className="question-content"
+                            ref={questionContentRef}
+                            key={`questions-${activePassage}`}
+                        >
+                            {questionNodes}
+                        </div>
+                    </div>
+                    <div className="question-panel-nav">
+                        <span className="question-panel-nav__position">
+                            Question {(questionOffsets[activePassage] || 0) + activeQuestion + 1}
+                        </span>
+                        <div>
+                            <button
+                                type="button"
+                                className="test-icon-button"
+                                onClick={() => moveQuestion(-1)}
+                                disabled={activePassage === 0 && activeQuestion === 0}
+                                aria-label="Previous question"
+                            >
+                                ‹
+                            </button>
+                            <button
+                                type="button"
+                                className="test-icon-button"
+                                onClick={() => moveQuestion(1)}
+                                disabled={
+                                    activePassage === questionCounts.length - 1 &&
+                                    activeQuestion >= (questionCounts[activePassage] || 1) - 1
+                                }
+                                aria-label="Next question"
+                            >
+                                ›
+                            </button>
+                        </div>
+                    </div>
+                </section>
+            </div>
 
-                        <br />
+            <nav className="reading-bottom-bar" aria-label="Reading test navigation">
+                <div className="reading-part-navigation">
+                    {test.passages.map((item, passageIndex) => {
+                        const total = questionCounts[passageIndex] || 0;
+                        if (passageIndex === activePassage) {
+                            return (
+                                <div className="reading-part-navigation__active" key={item._id || passageIndex}>
+                                    <strong>Part {passageIndex + 1}</strong>
+                                    <div className="reading-question-numbers">
+                                        {Array.from({ length: total }, (_, questionIndex) => {
+                                            const status = getQuestionStatus(passageIndex, questionIndex);
+                                            const answered = Boolean(
+                                                String(userAnswers[passageIndex]?.[questionIndex] || "").trim()
+                                            );
+                                            const globalNumber =
+                                                (questionOffsets[passageIndex] || 0) + questionIndex + 1;
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    key={questionIndex}
+                                                    className={[
+                                                        "reading-question-number",
+                                                        answered && !status ? "is-answered" : "",
+                                                        activeQuestion === questionIndex ? "is-current" : "",
+                                                        status ? `is-${status}` : "",
+                                                    ].filter(Boolean).join(" ")}
+                                                    aria-label={`Question ${globalNumber}${status ? `, ${status}` : answered ? ", answered" : ", unanswered"}`}
+                                                    aria-current={activeQuestion === questionIndex ? "step" : undefined}
+                                                    onClick={() => navigateToQuestion(passageIndex, questionIndex)}
+                                                >
+                                                    {globalNumber}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            );
+                        }
 
+                        return (
+                            <button
+                                type="button"
+                                className="reading-part-summary"
+                                key={item._id || passageIndex}
+                                onClick={() => {
+                                    setActivePassage(passageIndex);
+                                    setActiveQuestion(0);
+                                }}
+                            >
+                                <strong>Part {passageIndex + 1}</strong>
+                                <span>{getAnsweredCount(passageIndex)} of {total}</span>
+                            </button>
+                        );
+                    })}
+                </div>
+
+                <div className="reading-bottom-actions">
+                    {scoreSaveError ? (
+                        <span className="reading-error" role="alert">{scoreSaveError}</span>
+                    ) : null}
+                    {scoreResult ? (
                         <button
+                            type="button"
+                            className="reading-score-summary"
+                            onClick={() => setIsResultModalOpen(true)}
+                        >
+                            Score <strong>{displayedScore}/{scoreResult.totalQuestions}</strong>
+                            {Number(scoreResult.academicBand) >= 7 ? (
+                                <span className="reading-confetti" aria-hidden="true">
+                                    {Array.from({ length: 14 }, (_, index) => <i key={index} />)}
+                                </span>
+                            ) : null}
+                        </button>
+                    ) : null}
+                    {hasChecked ? (
+                        <button type="button" className="submit-btn submit-btn--secondary" onClick={retryAnswers}>
+                            Retry
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
                             className="submit-btn"
                             onClick={handleSubmit}
                             disabled={savingScore}
                         >
-                            {savingScore ? "Saving..." : `Submit Passage ${activePassage + 1}`}
+                            {savingScore ? "Saving..." : "Check Answers"}
                         </button>
-                        {completedResult && !isResultModalOpen ? (
-                            <button
-                                className="submit-btn"
-                                type="button"
-                                onClick={() => setIsResultModalOpen(true)}
-                            >
-                                Natijani ko‘rish
-                            </button>
-                        ) : null}
-                    </div>
+                    )}
+                    {completedResult && !isResultModalOpen ? (
+                        <button
+                            type="button"
+                            className="submit-btn submit-btn--secondary"
+                            onClick={() => setIsResultModalOpen(true)}
+                        >
+                            View results
+                        </button>
+                    ) : null}
                 </div>
-            </div>
+            </nav>
 
             {completedResult && isResultModalOpen ? (
                 <TestCompletionScreen
@@ -1271,7 +1737,7 @@ function ReadingForm() {
                         (() => {
                             setShowResolvingPrompt(false);
                             navigate(
-                                `/reading/${testId}?mode=resolving&solvingAttemptId=${savedResultId}`
+                                `/reading/${testId}?mode=resolving&solvingAttemptId=${savedResultId}${homeworkId ? `&homeworkId=${encodeURIComponent(homeworkId)}` : ""}`
                             );
                         })()
                     }
