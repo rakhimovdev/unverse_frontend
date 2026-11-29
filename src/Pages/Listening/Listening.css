@@ -8,6 +8,12 @@
   border: 1px solid var(--u-border);
 }
 
+.import-parts-warning {
+  margin: -8px 0 0;
+  color: var(--u-warning);
+  font-size: 13px;
+}
+
 .listening-container h2 {
   color: var(--u-ink);
   margin-bottom: 16px;

@@ -354,6 +354,20 @@
     gap: 4px;
 }
 
+.reading-question-anchor > span.mcq-options {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+}
+
+.reading-question-anchor > span.mcq-options > label.mcq-option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-right: 0;
+}
+
 .preview-multi label,
 .reading-question-anchor > span > label {
     display: inline-flex;

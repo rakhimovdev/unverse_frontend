@@ -13,6 +13,7 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import axios from "../../Api/Axios";
 import TestCompletionScreen from "../../components/results/TestCompletionScreen";
 import ResolvingPrompt from "../../components/results/ResolvingPrompt";
+import { parseMcqOptions } from "../../utils/mcq";
 import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
 import { createAttemptKey } from "../../utils/resultAttempt";
 
@@ -212,6 +213,12 @@ const parseToken = (rawToken) => {
                 : DEFAULT_MC_OPTIONS,
             includeEmpty: true,
         };
+    }
+
+    if (
+        type === "mcq"
+    ) {
+        return { kind: "radio", ...parseMcqOptions(rawOptions) };
     }
 
     if (
@@ -1160,25 +1167,53 @@ function ReadingForm() {
 
                 if (parsed.kind === "radio") {
                     return decorateQuestion(
-                        <span>
-                            {parsed.options.map((opt, optIndex) => (
-                                <label key={`radio-${currentIndex}-${optIndex}`}>
-                                    <input
-                                        type="radio"
-                                        name={`radio-${activePassage}-${currentIndex}`}
-                                        value={opt}
-                                        disabled={hasChecked}
-                                        checked={
-                                            userAnswers[activePassage]?.[currentIndex] === opt
-                                        }
-                                        onChange={(e) =>
-                                            handleChange(e.target.value, currentIndex)
-                                        }
-                                    />
-                                    {opt}
-                                </label>
-                            ))}
-                        </span>
+                        parsed.optionTexts ? (
+                            <span className="mcq-options">
+                                {parsed.options.map((opt, optIndex) => (
+                                    <label
+                                        key={`radio-${currentIndex}-${optIndex}`}
+                                        className="mcq-option"
+                                    >
+                                        <input
+                                            type="radio"
+                                            name={`radio-${activePassage}-${currentIndex}`}
+                                            value={opt}
+                                            disabled={hasChecked}
+                                            checked={
+                                                userAnswers[activePassage]?.[currentIndex] === opt
+                                            }
+                                            onChange={(e) =>
+                                                handleChange(e.target.value, currentIndex)
+                                            }
+                                        />
+                                        <b className="mcq-letter">{opt}</b>
+                                        <span className="mcq-text">
+                                            {parsed.optionTexts[optIndex]}
+                                        </span>
+                                    </label>
+                                ))}
+                            </span>
+                        ) : (
+                            <span>
+                                {parsed.options.map((opt, optIndex) => (
+                                    <label key={`radio-${currentIndex}-${optIndex}`}>
+                                        <input
+                                            type="radio"
+                                            name={`radio-${activePassage}-${currentIndex}`}
+                                            value={opt}
+                                            disabled={hasChecked}
+                                            checked={
+                                                userAnswers[activePassage]?.[currentIndex] === opt
+                                            }
+                                            onChange={(e) =>
+                                                handleChange(e.target.value, currentIndex)
+                                            }
+                                        />
+                                        {opt}
+                                    </label>
+                                ))}
+                            </span>
+                        )
                     );
                 }
 

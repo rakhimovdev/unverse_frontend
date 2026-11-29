@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import axios from "../../Api/Axios";
+import { buildQuestionHtml, parseMcqOptions } from "../../utils/mcq";
+import { jsonToParts } from "../../utils/importedTest";
+import ImportTools from "../../components/ImportTools/ImportTools";
 import "./Listening.css";
 
 const MARKER_REGEX = /\[\[([^\]]+)\]\]/g;
@@ -207,6 +210,12 @@ const parseToken = (rawToken) => {
                 : DEFAULT_MC_OPTIONS,
             includeEmpty: true,
         };
+    }
+
+    if (
+        type === "mcq"
+    ) {
+        return { kind: "radio", ...parseMcqOptions(rawOptions) };
     }
 
     if (
@@ -456,24 +465,51 @@ function Preview({ html, answers, onAnswersChange }) {
 
         if (parsed.kind === "radio") {
             return (
-                <span key={`radio-${index}`}>
-                    {parsed.options.map((opt, optIndex) => (
-                        <label key={`radio-${index}-${optIndex}`}>
-                            <input
-                                type="radio"
-                                name={`radio-${index}`}
-                                value={opt}
-                                checked={answers[index] === opt}
-                                onChange={(e) => {
-                                    const copy = [...answers];
-                                    copy[index] = e.target.value;
-                                    onAnswersChange(copy);
-                                }}
-                            />
-                            {opt}
-                        </label>
-                    ))}
-                </span>
+                parsed.optionTexts ? (
+                    <span key={`radio-${index}`} className="mcq-options">
+                        {parsed.options.map((opt, optIndex) => (
+                            <label
+                                key={`radio-${index}-${optIndex}`}
+                                className="mcq-option"
+                            >
+                                <input
+                                    type="radio"
+                                    name={`radio-${index}`}
+                                    value={opt}
+                                    checked={answers[index] === opt}
+                                    onChange={(e) => {
+                                        const copy = [...answers];
+                                        copy[index] = e.target.value;
+                                        onAnswersChange(copy);
+                                    }}
+                                />
+                                <b className="mcq-letter">{opt}</b>
+                                <span className="mcq-text">
+                                    {parsed.optionTexts[optIndex]}
+                                </span>
+                            </label>
+                        ))}
+                    </span>
+                ) : (
+                    <span key={`radio-${index}`}>
+                        {parsed.options.map((opt, optIndex) => (
+                            <label key={`radio-${index}-${optIndex}`}>
+                                <input
+                                    type="radio"
+                                    name={`radio-${index}`}
+                                    value={opt}
+                                    checked={answers[index] === opt}
+                                    onChange={(e) => {
+                                        const copy = [...answers];
+                                        copy[index] = e.target.value;
+                                        onAnswersChange(copy);
+                                    }}
+                                />
+                                {opt}
+                            </label>
+                        ))}
+                    </span>
+                )
             );
         }
 
@@ -611,6 +647,8 @@ function ListeningTest() {
         colWidths: "",
     });
     const [showPreview, setShowPreview] = useState(false);
+    const [showAiReviewBanner, setShowAiReviewBanner] = useState(false);
+    const [importWarning, setImportWarning] = useState("");
     const [copiedKey, setCopiedKey] = useState(null);
     const [saving, setSaving] = useState(false);
     const [formatToolbar, setFormatToolbar] = useState(null);
@@ -661,6 +699,83 @@ function ListeningTest() {
             questionHtml: html,
             questions: syncQuestions(html, currentPart.questions),
         });
+    };
+
+    const handleTextImport = (parsed, answerKey) => {
+        if (!questionEditorRef.current || !parsed.questions.length) {
+            return;
+        }
+
+        const existingHtml = questionEditorRef.current.innerHTML;
+        const oldQuestionCount = getQuestionDefs(existingHtml).length;
+        const appendedHtml = buildQuestionHtml(parsed);
+        const updatedHtml = `${existingHtml}${appendedHtml}`;
+        const questions = syncQuestions(updatedHtml, currentPart.questions);
+
+        parsed.questions.forEach((question, index) => {
+            const answer = answerKey[question.number];
+            if (answer && questions[oldQuestionCount + index]) {
+                questions[oldQuestionCount + index].value = answer;
+            }
+        });
+
+        questionEditorRef.current.innerHTML = updatedHtml;
+        updatePart(activePart, {
+            questionHtml: updatedHtml,
+            questions,
+        });
+    };
+
+    const handleFileImport = (json) => {
+        const importedParts = jsonToParts(json);
+        if (!importedParts.length) {
+            throw new Error("AI javobida Listening part topilmadi.");
+        }
+
+        const importCount = Math.min(importedParts.length, parts.length);
+        if (importedParts.length !== parts.length) {
+            setImportWarning(
+                importedParts.length > parts.length
+                    ? `AI ${importedParts.length} ta Part topdi, lekin muharrirda ${parts.length} ta bor. Birinchi ${importCount} ta Part import qilindi.`
+                    : `AI ${importedParts.length} ta Part topdi, muharrirda ${parts.length} ta bor. Birinchi ${importCount} ta Part import qilindi; qolganlari o'zgarishsiz qoldi.`
+            );
+        } else {
+            setImportWarning("");
+        }
+
+        const nextParts = [...parts];
+        if (questionEditorRef.current && nextParts[activePart]) {
+            const currentHtml = questionEditorRef.current.innerHTML;
+            nextParts[activePart] = {
+                ...nextParts[activePart],
+                questionHtml: currentHtml,
+                questions: syncQuestions(
+                    currentHtml,
+                    nextParts[activePart].questions
+                ),
+            };
+        }
+
+        for (let index = 0; index < importCount; index += 1) {
+            const importedPart = importedParts[index];
+            const current = nextParts[index];
+            nextParts[index] = {
+                ...current,
+                questionHtml: importedPart.questionHtml,
+                questions: syncQuestions(
+                    importedPart.questionHtml,
+                    importedPart.questions
+                ),
+                ...(typeof importedPart.transcript === "string"
+                    ? { transcript: importedPart.transcript }
+                    : {}),
+            };
+        }
+
+        setParts(nextParts);
+        setActivePart(0);
+        setShowAiReviewBanner(true);
+        setShowPreview(true);
     };
 
     const handleFormatSelection = () => {
@@ -880,6 +995,8 @@ function ListeningTest() {
         setActivePart(0);
         setParts(Array.from({ length: 4 }, () => createEmptyPart()));
         setShowPreview(false);
+        setShowAiReviewBanner(false);
+        setImportWarning("");
         setCopiedKey(null);
         if (questionEditorRef.current) questionEditorRef.current.innerHTML = "";
     };
@@ -953,7 +1070,7 @@ function ListeningTest() {
         setParts(updatedParts);
 
         const payloadParts = updatedParts.map((part) => ({
-            transcript: "",
+            transcript: part.transcript || "",
             testText: part.questionHtml,
             questions: part.questions,
         }));
@@ -1085,6 +1202,17 @@ function ListeningTest() {
                         </button>
                     ))}
                 </div>
+
+                <ImportTools
+                    module="listening"
+                    onTextImport={handleTextImport}
+                    onFileImport={handleFileImport}
+                />
+                {importWarning && (
+                    <p className="import-parts-warning" role="status">
+                        {importWarning}
+                    </p>
+                )}
 
                 <div className="part-image-row">
                     {audioMode === "perPart" && (
@@ -1310,6 +1438,11 @@ function ListeningTest() {
 
                 {showPreview && (
                     <>
+                        {showAiReviewBanner && (
+                            <div className="ai-review-banner" role="status">
+                                AI natijasini tekshiring. Audio fayllarni qo'lda yuklang, keyin Save bosing.
+                            </div>
+                        )}
                         <Preview
                             html={currentPart.questionHtml}
                             answers={currentPart.questions.map((q) => q.value)}

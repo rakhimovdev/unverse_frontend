@@ -1,0 +1,134 @@
+.bulk-import-panel {
+    margin: 0 0 16px;
+    border: 1px solid var(--u-border);
+    border-radius: 8px;
+    background: var(--u-surface);
+    color: var(--u-ink);
+}
+
+.bulk-import-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 10px;
+}
+
+.bulk-import-toggle {
+    width: 100%;
+    flex: 1;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--u-ink);
+    text-align: left;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.ai-import-button {
+    flex: 0 0 auto;
+    margin: 5px 0;
+}
+
+.ai-import-file-input {
+    display: none;
+}
+
+.ai-import-status,
+.ai-import-error {
+    margin: 0 12px 10px;
+    font-size: 13px;
+}
+
+.ai-import-status {
+    color: var(--u-muted);
+}
+
+.ai-import-error {
+    color: var(--u-danger);
+}
+
+.ai-review-banner {
+    margin: 24px 0 0;
+    padding: 11px 14px;
+    border: 1px solid var(--u-warning-border);
+    border-radius: 9px;
+    background: var(--u-warning-bg);
+    color: var(--u-ink);
+    font-weight: 700;
+}
+
+.bulk-import-content {
+    display: grid;
+    gap: 10px;
+    padding: 0 12px 12px;
+}
+
+.bulk-import-content label {
+    display: grid;
+    gap: 5px;
+    color: var(--u-muted);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.bulk-import-content textarea {
+    width: 100%;
+    min-height: 120px;
+    padding: 9px 10px;
+    resize: vertical;
+    border: 1px solid var(--u-border);
+    border-radius: 7px;
+    background: var(--u-control-bg);
+    color: var(--u-control-text);
+    font: inherit;
+}
+
+.bulk-import-content label:nth-child(2) textarea {
+    min-height: 54px;
+}
+
+.bulk-import-preview {
+    display: grid;
+    gap: 7px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.bulk-import-preview li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 12px;
+    align-items: baseline;
+    padding: 8px;
+    border: 1px solid var(--u-border);
+    border-radius: 7px;
+    color: var(--u-ink);
+    font-size: 13px;
+}
+
+.bulk-import-preview li > span:first-of-type {
+    flex: 1 1 240px;
+}
+
+.bulk-import-warning {
+    color: var(--u-warning);
+}
+
+.bulk-import-submit {
+    justify-self: start;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--u-action-bg);
+    color: var(--u-on-primary);
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.bulk-import-submit:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}

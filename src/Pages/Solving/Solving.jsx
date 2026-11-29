@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 
 import axios from "../../Api/Axios";
+import {
+    buildQuestionHtml,
+    parseMcqOptions,
+} from "../../utils/mcq";
+import { jsonToPassages } from "../../utils/importedTest";
 import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
+import ImportTools from "../../components/ImportTools/ImportTools";
 
 import "./Solving.css";
 
@@ -172,6 +178,12 @@ const parseToken = (rawToken) => {
     }
 
     if (
+        type === "mcq"
+    ) {
+        return { kind: "radio", ...parseMcqOptions(rawOptions) };
+    }
+
+    if (
         type === "radio" ||
         type === "redio" ||
         type === "mc" ||
@@ -306,25 +318,52 @@ function Preview({ passage, testName, answers = [], onAnswersChange }) {
 
                 if (parsed.kind === "radio") {
                     return (
-                        <span key={key}>
-                            {parsed.options.map((opt, optIndex) => (
-                                <label key={`radio-${currentIndex}-${optIndex}`}>
-                                    <input
-                                        type="radio"
-                                        name={`radio-${currentIndex}`}
-                                        value={opt}
-                                        style={{ marginRight: "6px" }}
-                                        checked={answers[currentIndex] === opt}
-                                        onChange={(e) => {
-                                            const copy = [...answers];
-                                            copy[currentIndex] = e.target.value;
-                                            onAnswersChange(copy);
-                                        }}
-                                    />
-                                    {opt}
-                                </label>
-                            ))}
-                        </span>
+                        parsed.optionTexts ? (
+                            <span key={key} className="mcq-options">
+                                {parsed.options.map((opt, optIndex) => (
+                                    <label
+                                        key={`radio-${currentIndex}-${optIndex}`}
+                                        className="mcq-option"
+                                    >
+                                        <input
+                                            type="radio"
+                                            name={`radio-${currentIndex}`}
+                                            value={opt}
+                                            checked={answers[currentIndex] === opt}
+                                            onChange={(e) => {
+                                                const copy = [...answers];
+                                                copy[currentIndex] = e.target.value;
+                                                onAnswersChange(copy);
+                                            }}
+                                        />
+                                        <b className="mcq-letter">{opt}</b>
+                                        <span className="mcq-text">
+                                            {parsed.optionTexts[optIndex]}
+                                        </span>
+                                    </label>
+                                ))}
+                            </span>
+                        ) : (
+                            <span key={key}>
+                                {parsed.options.map((opt, optIndex) => (
+                                    <label key={`radio-${currentIndex}-${optIndex}`}>
+                                        <input
+                                            type="radio"
+                                            name={`radio-${currentIndex}`}
+                                            value={opt}
+                                            style={{ marginRight: "6px" }}
+                                            checked={answers[currentIndex] === opt}
+                                            onChange={(e) => {
+                                                const copy = [...answers];
+                                                copy[currentIndex] = e.target.value;
+                                                onAnswersChange(copy);
+                                            }}
+                                        />
+                                        {opt}
+                                    </label>
+                                ))}
+                            </span>
+                        )
                     );
                 }
 
@@ -375,6 +414,11 @@ const emptyPassage = {
 const TOKEN_BUTTONS = [
     { key: "input", label: "Input", token: "[[input]]" },
     { key: "mc", label: "Multiple choice", token: "[[mc]]" },
+    {
+        key: "mcq",
+        label: "MCQ (matnli)",
+        token: "[[mcq:Variant A|Variant B|Variant C|Variant D]]",
+    },
     { key: "checkbox2", label: "Checkbox (2)", token: "[[checkbox:2]]" },
     { key: "checkbox3", label: "Checkbox (3)", token: "[[checkbox:3]]" },
     { key: "matching", label: "Matching headings", token: "[[matching-headings]]" },
@@ -393,6 +437,7 @@ export default function CreateReadingTest() {
     const [activePassage, setActivePassage] = useState(0);
     const [showPreview, setShowPreview] = useState(false);
     const [copiedKey, setCopiedKey] = useState(null);
+    const [showAiReviewBanner, setShowAiReviewBanner] = useState(false);
 
     const [passages, setPassages] = useState([
         { ...emptyPassage },
@@ -549,6 +594,60 @@ export default function CreateReadingTest() {
         }));
     };
 
+    const handleAiFileImport = (json) => {
+        const imported = jsonToPassages(json);
+
+        if (!imported.length) {
+            throw new Error("AI javobida passage topilmadi.");
+        }
+
+        const nextPassages = imported.map((passage) => ({
+            ...passage,
+            questions: syncQuestions(passage.testText, passage.questions),
+        }));
+
+        setPassages(nextPassages);
+        setActivePassage(0);
+        setShowAiReviewBanner(true);
+        setShowPreview(true);
+    };
+
+    const addImportedQuestions = (importedQuestions, importedAnswers) => {
+        if (
+            !questionEditorRef.current ||
+            !importedQuestions.questions.length
+        ) {
+            return;
+        }
+
+        const oldQuestionCount = getQuestionDefs(
+            questionEditorRef.current.innerHTML
+        ).length;
+        const appendedHtml = buildQuestionHtml(importedQuestions);
+        const updatedHtml = `${questionEditorRef.current.innerHTML}${appendedHtml}`;
+        questionEditorRef.current.innerHTML = updatedHtml;
+
+        setPassages((prev) => {
+            const copy = [...prev];
+            const existing = copy[activePassage];
+            const questions = syncQuestions(updatedHtml, existing.questions);
+
+            importedQuestions.questions.forEach((question, index) => {
+                const answer = importedAnswers[question.number];
+                if (answer) {
+                    questions[oldQuestionCount + index].value = answer;
+                }
+            });
+
+            copy[activePassage] = {
+                ...existing,
+                testText: updatedHtml,
+                questions,
+            };
+            return copy;
+        });
+    };
+
     const buildPassagesForSave = () =>
         passages.map((p, i) => {
             if (i !== activePassage) return p;
@@ -657,6 +756,12 @@ export default function CreateReadingTest() {
                 </div>
             </div>
 
+            <ImportTools
+                module="reading"
+                onTextImport={addImportedQuestions}
+                onFileImport={handleAiFileImport}
+            />
+
             {/* TEST NAME */}
             <div className="test-name-container">
                 <label className="test-name-label">Test Name</label>
@@ -758,12 +863,19 @@ export default function CreateReadingTest() {
 
             {/* PREVIEW */}
             {showPreview && (
-                <Preview
-                    testName={testName}
-                    passage={current}
-                    answers={current.questions?.map((q) => q.value) || []}
-                    onAnswersChange={handleAnswersChange}
-                />
+                <>
+                    {showAiReviewBanner && (
+                        <div className="ai-review-banner" role="status">
+                            AI natijasini tekshiring, keyin Save bosing
+                        </div>
+                    )}
+                    <Preview
+                        testName={testName}
+                        passage={current}
+                        answers={current.questions?.map((q) => q.value) || []}
+                        onAnswersChange={handleAnswersChange}
+                    />
+                </>
             )}
         </div>
     );

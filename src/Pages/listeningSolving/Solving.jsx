@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams, Link } from "react-router-dom";
 import axios from "../../Api/Axios";
 import TestCompletionScreen from "../../components/results/TestCompletionScreen";
 import ResolvingPrompt from "../../components/results/ResolvingPrompt";
+import { parseMcqOptions } from "../../utils/mcq";
 import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
 import { createAttemptKey } from "../../utils/resultAttempt";
 import "./Solving.css";
@@ -353,6 +354,12 @@ const parseToken = (rawToken) => {
                 : DEFAULT_MC_OPTIONS,
             includeEmpty: true,
         };
+    }
+
+    if (
+        type === "mcq"
+    ) {
+        return { kind: "radio", ...parseMcqOptions(rawOptions) };
     }
 
     if (
@@ -972,22 +979,49 @@ function ListeningTest() {
 
             if (parsed.kind === "radio") {
                 return (
-                    <span key={key} className="answer-inline">
-                        {parsed.options.map((opt, optIndex) => (
-                            <label key={`radio-${partIndex}-${currentIndex}-${optIndex}`}>
-                                <input
-                                    type="radio"
-                                    name={`radio-${partIndex}-${currentIndex}`}
-                                    value={opt}
-                                    checked={answers[currentIndex] === opt}
-                                    onChange={(e) => handleChange(e.target.value, currentIndex)}
-                                    disabled={!!results}
-                                />
-                                {opt}
-                            </label>
-                        ))}
-                        {renderFeedback(currentIndex)}
-                    </span>
+                    parsed.optionTexts ? (
+                        <span key={key} className="answer-inline mcq-options">
+                            {parsed.options.map((opt, optIndex) => (
+                                <label
+                                    key={`radio-${partIndex}-${currentIndex}-${optIndex}`}
+                                    className="mcq-option"
+                                >
+                                    <input
+                                        type="radio"
+                                        name={`radio-${partIndex}-${currentIndex}`}
+                                        value={opt}
+                                        checked={answers[currentIndex] === opt}
+                                        onChange={(e) =>
+                                            handleChange(e.target.value, currentIndex)
+                                        }
+                                        disabled={!!results}
+                                    />
+                                    <b className="mcq-letter">{opt}</b>
+                                    <span className="mcq-text">
+                                        {parsed.optionTexts[optIndex]}
+                                    </span>
+                                </label>
+                            ))}
+                            {renderFeedback(currentIndex)}
+                        </span>
+                    ) : (
+                        <span key={key} className="answer-inline">
+                            {parsed.options.map((opt, optIndex) => (
+                                <label key={`radio-${partIndex}-${currentIndex}-${optIndex}`}>
+                                    <input
+                                        type="radio"
+                                        name={`radio-${partIndex}-${currentIndex}`}
+                                        value={opt}
+                                        checked={answers[currentIndex] === opt}
+                                        onChange={(e) => handleChange(e.target.value, currentIndex)}
+                                        disabled={!!results}
+                                    />
+                                    {opt}
+                                </label>
+                            ))}
+                            {renderFeedback(currentIndex)}
+                        </span>
+                    )
                 );
             }
 
