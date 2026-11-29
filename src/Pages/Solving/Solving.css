@@ -1,5 +1,14 @@
 /* ================= LAYOUT ================= */
 
+.ai-review-warning-list {
+    margin: 8px 0 0;
+    padding-left: 20px;
+}
+
+.ai-review-warning-list li + li {
+    margin-top: 4px;
+}
+
 .create-test-container {
     max-width: 100%;
     margin: 0 auto;

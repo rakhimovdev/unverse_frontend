@@ -5,7 +5,10 @@ import {
     buildQuestionHtml,
     parseMcqOptions,
 } from "../../utils/mcq";
-import { jsonToPassages } from "../../utils/importedTest";
+import {
+    getReadingImportWarnings,
+    prepareReadingImport,
+} from "../../utils/importedTest";
 import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
 import ImportTools from "../../components/ImportTools/ImportTools";
 
@@ -438,6 +441,7 @@ export default function CreateReadingTest() {
     const [showPreview, setShowPreview] = useState(false);
     const [copiedKey, setCopiedKey] = useState(null);
     const [showAiReviewBanner, setShowAiReviewBanner] = useState(false);
+    const [aiImportWarnings, setAiImportWarnings] = useState([]);
 
     const [passages, setPassages] = useState([
         { ...emptyPassage },
@@ -594,10 +598,14 @@ export default function CreateReadingTest() {
         }));
     };
 
-    const handleAiFileImport = (json) => {
-        const imported = jsonToPassages(json);
+    const handleAiFileImport = (json, passedWarnings = []) => {
+        const {
+            passages: imported,
+            warnings: importWarnings,
+            importedCount,
+        } = prepareReadingImport(json);
 
-        if (!imported.length) {
+        if (!importedCount) {
             throw new Error("AI javobida passage topilmadi.");
         }
 
@@ -605,8 +613,18 @@ export default function CreateReadingTest() {
             ...passage,
             questions: syncQuestions(passage.testText, passage.questions),
         }));
+        const warnings = [
+            ...new Set([
+                ...importWarnings,
+                ...(Array.isArray(passedWarnings) ? passedWarnings : []),
+                ...getReadingImportWarnings(nextPassages),
+            ]),
+        ].filter(
+            (warning) => typeof warning === "string" && warning.trim()
+        );
 
         setPassages(nextPassages);
+        setAiImportWarnings(warnings);
         setActivePassage(0);
         setShowAiReviewBanner(true);
         setShowPreview(true);
@@ -663,6 +681,25 @@ export default function CreateReadingTest() {
 
     const handleSave = async () => {
         const payloadPassages = buildPassagesForSave();
+        const unansweredCount = payloadPassages.reduce(
+            (total, passage) =>
+                total +
+                (passage.questions || []).filter(
+                    (question) =>
+                        question.value == null ||
+                        String(question.value).trim() === ""
+                ).length,
+            0
+        );
+        if (
+            unansweredCount > 0 &&
+            !window.confirm(
+                `${unansweredCount} ta savolning javobi bo'sh. Baribir saqlansinmi?`
+            )
+        ) {
+            return;
+        }
+
         setPassages(payloadPassages);
 
         await axios.post("/test/upload", {
@@ -866,7 +903,16 @@ export default function CreateReadingTest() {
                 <>
                     {showAiReviewBanner && (
                         <div className="ai-review-banner" role="status">
-                            AI natijasini tekshiring, keyin Save bosing
+                            <p>AI natijasini tekshiring, keyin Save bosing</p>
+                            {aiImportWarnings.length > 0 && (
+                                <ul className="ai-review-warning-list">
+                                    {aiImportWarnings.map((warning, index) => (
+                                        <li key={`${index}-${warning}`}>
+                                            {warning}
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
                         </div>
                     )}
                     <Preview

@@ -72,7 +72,10 @@ function ImportTools({ module, onTextImport, onFileImport }) {
                 formData,
                 { timeout: 60000 }
             );
-            await onFileImport(response.data);
+            const warnings = Array.isArray(response.data?.warnings)
+                ? response.data.warnings
+                : [];
+            await onFileImport(response.data, warnings);
         } catch (error) {
             setAiImportError(getErrorMessage(error));
         } finally {

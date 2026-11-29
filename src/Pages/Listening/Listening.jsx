@@ -648,7 +648,7 @@ function ListeningTest() {
     });
     const [showPreview, setShowPreview] = useState(false);
     const [showAiReviewBanner, setShowAiReviewBanner] = useState(false);
-    const [importWarning, setImportWarning] = useState("");
+    const [aiImportWarnings, setAiImportWarnings] = useState([]);
     const [copiedKey, setCopiedKey] = useState(null);
     const [saving, setSaving] = useState(false);
     const [formatToolbar, setFormatToolbar] = useState(null);
@@ -726,21 +726,23 @@ function ListeningTest() {
         });
     };
 
-    const handleFileImport = (json) => {
+    const handleFileImport = (json, passedWarnings = []) => {
         const importedParts = jsonToParts(json);
         if (!importedParts.length) {
             throw new Error("AI javobida Listening part topilmadi.");
         }
 
-        const importCount = Math.min(importedParts.length, parts.length);
+        const importCount = Math.min(importedParts.length, 4, parts.length);
+        const warnings = [
+            ...(Array.isArray(json?.warnings) ? json.warnings : []),
+            ...(Array.isArray(passedWarnings) ? passedWarnings : []),
+        ];
         if (importedParts.length !== parts.length) {
-            setImportWarning(
-                importedParts.length > parts.length
-                    ? `AI ${importedParts.length} ta Part topdi, lekin muharrirda ${parts.length} ta bor. Birinchi ${importCount} ta Part import qilindi.`
-                    : `AI ${importedParts.length} ta Part topdi, muharrirda ${parts.length} ta bor. Birinchi ${importCount} ta Part import qilindi; qolganlari o'zgarishsiz qoldi.`
+            warnings.push(
+                importedParts.length > 4
+                    ? `AI ${importedParts.length} ta Part topdi, faqat dastlabki 4 tasi olindi.`
+                    : `AI ${importedParts.length} ta Part topdi; qolgan partlar o'zgarishsiz qoldi.`
             );
-        } else {
-            setImportWarning("");
         }
 
         const nextParts = [...parts];
@@ -772,6 +774,11 @@ function ListeningTest() {
             };
         }
 
+        setAiImportWarnings(
+            [...new Set(warnings)].filter(
+                (warning) => typeof warning === "string" && warning.trim()
+            )
+        );
         setParts(nextParts);
         setActivePart(0);
         setShowAiReviewBanner(true);
@@ -996,7 +1003,7 @@ function ListeningTest() {
         setParts(Array.from({ length: 4 }, () => createEmptyPart()));
         setShowPreview(false);
         setShowAiReviewBanner(false);
-        setImportWarning("");
+        setAiImportWarnings([]);
         setCopiedKey(null);
         if (questionEditorRef.current) questionEditorRef.current.innerHTML = "";
     };
@@ -1065,6 +1072,25 @@ function ListeningTest() {
                 alert(`Part ${missingAudioIndex + 1} uchun audio fayl tanlang!`);
                 return;
             }
+        }
+
+        const unansweredCount = updatedParts.reduce(
+            (total, part) =>
+                total +
+                part.questions.filter(
+                    (question) =>
+                        question.value == null ||
+                        String(question.value).trim() === ""
+                ).length,
+            0
+        );
+        if (
+            unansweredCount > 0 &&
+            !window.confirm(
+                `${unansweredCount} ta savolning javobi bo'sh. Baribir saqlansinmi?`
+            )
+        ) {
+            return;
         }
 
         setParts(updatedParts);
@@ -1208,12 +1234,6 @@ function ListeningTest() {
                     onTextImport={handleTextImport}
                     onFileImport={handleFileImport}
                 />
-                {importWarning && (
-                    <p className="import-parts-warning" role="status">
-                        {importWarning}
-                    </p>
-                )}
-
                 <div className="part-image-row">
                     {audioMode === "perPart" && (
                         <div className="listening-field">
@@ -1440,7 +1460,18 @@ function ListeningTest() {
                     <>
                         {showAiReviewBanner && (
                             <div className="ai-review-banner" role="status">
-                                AI natijasini tekshiring. Audio fayllarni qo'lda yuklang, keyin Save bosing.
+                                <p>
+                                    AI natijasini tekshiring. Audio fayllarni qo'lda yuklang, keyin Save bosing.
+                                </p>
+                                {aiImportWarnings.length > 0 && (
+                                    <ul className="ai-review-warning-list">
+                                        {aiImportWarnings.map((warning, index) => (
+                                            <li key={`${index}-${warning}`}>
+                                                {warning}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
                             </div>
                         )}
                         <Preview

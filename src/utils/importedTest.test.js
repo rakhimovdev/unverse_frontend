@@ -1,4 +1,9 @@
-import { jsonToPassages, jsonToParts } from "./importedTest";
+import {
+    getReadingImportWarnings,
+    jsonToPassages,
+    jsonToParts,
+    prepareReadingImport,
+} from "./importedTest";
 
 describe("jsonToPassages", () => {
     test("converts grouped MCQ, TFNG, and short-answer items in token order", () => {
@@ -64,19 +69,19 @@ describe("jsonToPassages", () => {
             groups: [
                 {
                     type: "matching",
+                    options: ["A | [heading]"],
                     items: [{
                         number: 1,
                         stem: "<script>alert(1)</script>",
-                        options: ["A | [heading]"],
                     }],
                 },
                 {
                     type: "checkbox",
                     max: 2,
+                    options: ["Choice [A]|B"],
                     items: [{
                         number: 2,
                         stem: "Pick <two>",
-                        options: ["Choice [A]|B"],
                         answer: null,
                     }],
                 },
@@ -195,5 +200,151 @@ describe("jsonToParts", () => {
             { value: "Second answer" },
             { value: "First answer" },
         ]);
+    });
+
+    test("uses shared matching and checkbox options and normalizes answer values", () => {
+        const [part] = jsonToParts({
+            parts: [{
+                groups: [
+                    {
+                        type: "mcq",
+                        items: [{
+                            number: 1,
+                            stem: "Choose one.",
+                            options: ["Option A", "Option B"],
+                            answer: "B",
+                        }],
+                    },
+                    {
+                        type: "tfng",
+                        items: [{
+                            number: 2,
+                            stem: "Is this true?",
+                            answer: "T/F",
+                        }],
+                    },
+                    {
+                        type: "ynng",
+                        items: [{
+                            number: 3,
+                            stem: "Does the writer agree?",
+                            answer: "Y",
+                        }],
+                    },
+                    {
+                        type: "short",
+                        items: [{
+                            number: 4,
+                            stem: "Complete the note.",
+                            answer: "  Main Hall ",
+                        }],
+                    },
+                    {
+                        type: "matching",
+                        options: ["i", "ii"],
+                        items: [
+                            {
+                                number: 5,
+                                stem: "Paragraph A",
+                                options: ["Wrong item-level option"],
+                                answer: "ii",
+                            },
+                            {
+                                number: 6,
+                                stem: "Paragraph B",
+                                answer: "unknown",
+                            },
+                        ],
+                    },
+                    {
+                        type: "checkbox",
+                        max: 2,
+                        options: ["A", "B", "C", "D", "E"],
+                        items: [{
+                            number: 7,
+                            stem: "Choose two.",
+                            options: ["Wrong item-level option"],
+                            answer: "A, C",
+                        }],
+                    },
+                ],
+            }],
+        });
+
+        expect(part.questionHtml).toContain(
+            "[[matching-headings:i|ii]]"
+        );
+        expect(part.questionHtml).toContain(
+            "[[checkbox:2:A|B|C|D|E]]"
+        );
+        expect(part.questions).toEqual([
+            { value: "B" },
+            { value: "True" },
+            { value: "Yes" },
+            { value: "Main Hall" },
+            { value: "ii" },
+            { value: "" },
+            { value: "A, C" },
+        ]);
+    });
+});
+
+describe("Reading import preparation", () => {
+    test("pads a one-passage response to three fresh passages and reports warnings", () => {
+        const result = prepareReadingImport({
+            passages: [{
+                readingHtml: "<p>Only passage</p>",
+                groups: [{
+                    type: "short",
+                    items: [{
+                        number: 1,
+                        stem: "What?",
+                        answer: "Answer",
+                    }],
+                }],
+            }],
+            warnings: ["AI noted a question-number gap"],
+        });
+
+        expect(result.importedCount).toBe(1);
+        expect(result.passages).toHaveLength(3);
+        expect(result.passages[0].readingText).toBe("<p>Only passage</p>");
+        expect(result.passages[1]).toEqual({
+            readingText: "",
+            testText: "",
+            questions: [],
+        });
+        expect(result.passages[1]).not.toBe(result.passages[2]);
+        expect(result.warnings).toContain("AI noted a question-number gap");
+        expect(getReadingImportWarnings(result.passages)).toContain(
+            "Passage 2 bo'sh qoldi"
+        );
+        expect(getReadingImportWarnings(result.passages)).toContain(
+            "Reading testda 1 ta savol bor; 40 ta bo'lishi kerak"
+        );
+        expect(getReadingImportWarnings([{
+            readingText: "<p>Text only</p>",
+            questions: [],
+        }])).toContain("Passage 1 da savol yo'q");
+    });
+
+    test("keeps only the first three passages and warns when AI returns more", () => {
+        const result = prepareReadingImport({
+            passages: [
+                { readingHtml: "One", groups: [] },
+                { readingHtml: "Two", groups: [] },
+                { readingHtml: "Three", groups: [] },
+                { readingHtml: "Four", groups: [] },
+            ],
+        });
+
+        expect(result.passages.map((passage) => passage.readingText)).toEqual([
+            "One",
+            "Two",
+            "Three",
+        ]);
+        expect(result.warnings).toContain(
+            "AI 3 tadan ko'p passage qaytardi, faqat dastlabki 3 tasi olindi"
+        );
     });
 });

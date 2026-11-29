@@ -44,6 +44,38 @@ const getGroupType = (group) =>
         .toLowerCase()
         .replace(/[^a-z]/g, "");
 
+const getAnswerValue = (answer) =>
+    answer === null || answer === undefined ? "" : String(answer).trim();
+
+const normalizeChoiceAnswer = (answer, type) => {
+    const value = getAnswerValue(answer);
+    if (!value) return "";
+
+    const normalized = value.toUpperCase().replace(/\s+/g, " ");
+    const aliases =
+        type === "tfng"
+            ? {
+                TRUE: "True",
+                T: "True",
+                "T/F": "True",
+                FALSE: "False",
+                F: "False",
+                "NOT GIVEN": "Not Given",
+                NG: "Not Given",
+                "N/G": "Not Given",
+            }
+            : {
+                YES: "Yes",
+                Y: "Yes",
+                NO: "No",
+                N: "No",
+                "NOT GIVEN": "Not Given",
+                NG: "Not Given",
+                "N/G": "Not Given",
+            };
+    return aliases[normalized] || "";
+};
+
 const buildItemHtml = (type, group, item) => {
     if (type === "mcq") {
         const options = getOptionTexts(item.options ?? group.options).map(
@@ -66,24 +98,17 @@ const buildItemHtml = (type, group, item) => {
     } else if (type === "short") {
         token = "[[input]]";
     } else if (type === "matching") {
-        const options = getOptionTexts(item.options ?? group.options)
+        const options = getOptionTexts(group.options)
             .map(sanitizeTokenText)
             .map(escapeHtml)
             .join("|");
         token = `[[matching-headings:${options}]]`;
     } else if (type === "checkbox") {
-        const options = getOptionTexts(item.options ?? group.options)
+        const options = getOptionTexts(group.options)
             .map(sanitizeTokenText)
             .map(escapeHtml)
             .join("|");
-        const max =
-            item.max ??
-            item.maxSelections ??
-            item.maxAnswers ??
-            group.max ??
-            group.maxSelections ??
-            group.maxAnswers ??
-            2;
+        const max = group.max ?? 2;
         token = `[[checkbox:${escapeHtml(max)}:${options}]]`;
     } else {
         return "";
@@ -148,11 +173,21 @@ export const jsonToPassages = (json) =>
             const type = getGroupType(group);
             (group.items || []).forEach((item) => {
                 testBlocks.push(buildItemHtml(type, group, item));
+                const labels = getOptionTexts(group.options).map((label) =>
+                    sanitizeTokenText(label)
+                );
+                const matchingAnswer = sanitizeTokenText(
+                    getAnswerValue(item.answer)
+                );
                 questions.push({
                     value:
-                        item.answer === null || item.answer === undefined
-                            ? ""
-                            : String(item.answer),
+                        type === "matching"
+                            ? labels.includes(matchingAnswer)
+                                ? matchingAnswer
+                                : ""
+                            : type === "tfng" || type === "ynng"
+                                ? normalizeChoiceAnswer(item.answer, type)
+                                : getAnswerValue(item.answer),
                 });
             });
         });
@@ -163,6 +198,60 @@ export const jsonToPassages = (json) =>
             questions,
         };
     });
+
+export const prepareReadingImport = (json) => {
+    const imported = jsonToPassages(json);
+    const warnings = Array.isArray(json?.warnings)
+        ? json.warnings.filter(
+            (warning) => typeof warning === "string" && warning.trim()
+        )
+        : [];
+    const importedCount = imported.length;
+
+    if (importedCount > 3) {
+        warnings.push(
+            "AI 3 tadan ko'p passage qaytardi, faqat dastlabki 3 tasi olindi"
+        );
+    }
+
+    const passages = imported.slice(0, 3);
+    while (passages.length < 3) {
+        passages.push({ readingText: "", testText: "", questions: [] });
+    }
+
+    return {
+        passages,
+        warnings: [...new Set(warnings)],
+        importedCount,
+    };
+};
+
+export const getReadingImportWarnings = (passages) => {
+    const warnings = [];
+    passages.forEach((passage, index) => {
+        const readingText = String(passage.readingText || "")
+            .replace(/<[^>]*>/g, " ")
+            .replace(/&nbsp;|&#160;|&#xA0;/gi, " ")
+            .trim();
+        if (!readingText) {
+            warnings.push(`Passage ${index + 1} bo'sh qoldi`);
+        } else if (!passage.questions?.length) {
+            warnings.push(`Passage ${index + 1} da savol yo'q`);
+        }
+    });
+
+    const questionCount = passages.reduce(
+        (total, passage) => total + (passage.questions?.length || 0),
+        0
+    );
+    if (questionCount !== 40) {
+        warnings.push(
+            `Reading testda ${questionCount} ta savol bor; 40 ta bo'lishi kerak`
+        );
+    }
+
+    return warnings;
+};
 
 export const jsonToParts = (json) =>
     toPartList(json).map((part) => {
@@ -205,11 +294,21 @@ export const jsonToParts = (json) =>
             const type = getGroupType(group);
             (group.items || []).forEach((item) => {
                 testBlocks.push(buildItemHtml(type, group, item));
+                const labels = getOptionTexts(group.options).map((label) =>
+                    sanitizeTokenText(label)
+                );
+                const matchingAnswer = sanitizeTokenText(
+                    getAnswerValue(item.answer)
+                );
                 questions.push({
                     value:
-                        item.answer === null || item.answer === undefined
-                            ? ""
-                            : String(item.answer),
+                        type === "matching"
+                            ? labels.includes(matchingAnswer)
+                                ? matchingAnswer
+                                : ""
+                            : type === "tfng" || type === "ynng"
+                                ? normalizeChoiceAnswer(item.answer, type)
+                                : getAnswerValue(item.answer),
                 });
             });
         });

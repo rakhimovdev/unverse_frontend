@@ -8,10 +8,13 @@
   border: 1px solid var(--u-border);
 }
 
-.import-parts-warning {
-  margin: -8px 0 0;
-  color: var(--u-warning);
-  font-size: 13px;
+.ai-review-warning-list {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.ai-review-warning-list li + li {
+  margin-top: 4px;
 }
 
 .listening-container h2 {
