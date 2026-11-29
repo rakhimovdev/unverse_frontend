@@ -347,4 +347,19 @@ describe("Reading import preparation", () => {
             "AI 3 tadan ko'p passage qaytardi, faqat dastlabki 3 tasi olindi"
         );
     });
+
+    test("counts checkbox question weight when checking the 40-question total", () => {
+        const testText = [
+            ...Array.from({ length: 38 }, () => "<p>[[input]]</p>"),
+            "<p>[[checkbox:2:A|B|C|D|E]]</p>",
+        ].join("");
+
+        expect(
+            getReadingImportWarnings([{
+                readingText: "<p>Reading passage</p>",
+                testText,
+                questions: Array.from({ length: 39 }, () => ({ value: "" })),
+            }])
+        ).toEqual([]);
+    });
 });

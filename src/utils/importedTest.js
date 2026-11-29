@@ -44,6 +44,37 @@ const getGroupType = (group) =>
         .toLowerCase()
         .replace(/[^a-z]/g, "");
 
+const MULTI_TOKEN_TYPES = new Set([
+    "checkbox",
+    "multi",
+    "multi2",
+    "choose2",
+    "twoselect",
+]);
+
+const getWeightedQuestionCount = (testText) => {
+    let total = 0;
+    const tokenPattern = /\[\[([^\]]+)\]\]/g;
+    let match;
+
+    while ((match = tokenPattern.exec(String(testText || "")))) {
+        const [rawType, rawOptions = ""] = match[1].split(/:(.*)/s);
+        const type = String(rawType || "")
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "");
+        if (!MULTI_TOKEN_TYPES.has(type)) {
+            total += 1;
+            continue;
+        }
+
+        const [rawMax] = rawOptions.trim().split(/:(.+)/s);
+        const max = Number.parseInt(rawMax, 10);
+        total += Number.isFinite(max) && max > 0 ? max : 2;
+    }
+
+    return total;
+};
+
 const getAnswerValue = (answer) =>
     answer === null || answer === undefined ? "" : String(answer).trim();
 
@@ -241,7 +272,7 @@ export const getReadingImportWarnings = (passages) => {
     });
 
     const questionCount = passages.reduce(
-        (total, passage) => total + (passage.questions?.length || 0),
+        (total, passage) => total + getWeightedQuestionCount(passage.testText),
         0
     );
     if (questionCount !== 40) {
