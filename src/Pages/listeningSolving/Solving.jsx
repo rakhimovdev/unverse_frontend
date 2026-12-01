@@ -3,21 +3,26 @@ import { useLocation, useNavigate, useParams, Link } from "react-router-dom";
 import axios from "../../Api/Axios";
 import TestCompletionScreen from "../../components/results/TestCompletionScreen";
 import ResolvingPrompt from "../../components/results/ResolvingPrompt";
+import HighlightPopover from "../../components/student-test/HighlightPopover";
+import StudentTestNavigation from "../../components/student-test/StudentTestNavigation";
+import TestSettings from "../../components/student-test/TestSettings";
+import useAutoSubmitAtZero from "../../components/student-test/useAutoSubmitAtZero";
 import { parseMcqOptions } from "../../utils/mcq";
 import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
 import { createAttemptKey } from "../../utils/resultAttempt";
+import {
+    formatWordLimit,
+    getDisabledMatchingOptions,
+    parseExtendedQuestionToken,
+    parseWordLimit,
+} from "../../utils/questionTokenSupport";
 import "./Solving.css";
 
 const MARKER_REGEX = /\[\[([^\]]+)\]\]/g;
 const TFNG_OPTIONS = ["True", "False", "Not Given"];
 const YNNG_OPTIONS = ["Yes", "No", "Not Given"];
 const DEFAULT_MC_OPTIONS = ["A", "B", "C", "D"];
-const HIGHLIGHT_CLASSES = [
-    "highlight-yellow",
-    "highlight-green",
-    "highlight-blue",
-];
-
+const HIGHLIGHT_CLASSES = ["highlight-yellow", "highlight-green", "highlight-pink", "highlight-note"];
 const createTextWalker = (container) =>
     document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
         acceptNode: (node) => {
@@ -97,7 +102,7 @@ const removeAllHighlights = (container) => {
     container.querySelectorAll(`.${HIGHLIGHT_CLASSES.join(", .")}`).forEach(unwrapHighlight);
 };
 
-const wrapRangeInClass = (container, range, className) => {
+const wrapRangeInClass = (container, range, className, note = "") => {
     const walker = createTextWalker(container);
     const nodes = [];
     while (walker.nextNode()) {
@@ -113,8 +118,12 @@ const wrapRangeInClass = (container, range, className) => {
         const fragment = document.createDocumentFragment();
         if (start) fragment.appendChild(document.createTextNode(text.slice(0, start)));
         const span = document.createElement("span");
-        span.className = className;
+        span.className = className || "highlight-note";
         span.textContent = text.slice(start, end);
+        if (note) {
+            span.dataset.note = "true";
+            span.title = note;
+        }
         fragment.appendChild(span);
         if (end < text.length) fragment.appendChild(document.createTextNode(text.slice(end)));
         node.parentNode.replaceChild(fragment, node);
@@ -159,16 +168,6 @@ const parseOptions = (rawOptions, fallbackOptions) => {
         .filter(Boolean);
 };
 
-const parseOptionsStrict = (rawOptions) => {
-    const cleaned = normalizeOptionsString(rawOptions);
-    if (!cleaned) return [];
-
-    return cleaned
-        .split("|")
-        .map((opt) => opt.trim())
-        .filter(Boolean);
-};
-
 const parseCheckboxOptions = (rawOptions, fallbackOptions, fallbackMax = 2) => {
     const cleaned = normalizeOptionsString(rawOptions);
     if (!cleaned) {
@@ -202,18 +201,6 @@ const getAudioMime = (src) => {
     if (lower.endsWith(".wav") || lower.includes("audio/wav")) return "audio/wav";
     if (lower.endsWith(".webm") || lower.includes("audio/webm")) return "audio/webm";
     return "audio/mpeg";
-};
-
-const formatDuration = (seconds) => {
-    if (!Number.isFinite(seconds) || seconds <= 0) return "—";
-    const total = Math.round(seconds);
-    const hours = Math.floor(total / 3600);
-    const minutes = Math.floor((total % 3600) / 60);
-    const secs = total % 60;
-    if (hours > 0) {
-        return `${hours}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-    }
-    return `${minutes}:${String(secs).padStart(2, "0")}`;
 };
 
 const parseSingleDimension = (rawValue, defaultUnit) => {
@@ -258,6 +245,7 @@ const inputTypes = new Set([
     "input",
     "short",
     "shortanswer",
+    "note",
     "sentence",
     "sentencecompletion",
     "table",
@@ -272,9 +260,14 @@ const inputTypes = new Set([
 
 const textareaTypes = new Set(["textarea", "long", "longanswer", "paragraph"]);
 
-const parseToken = (rawToken) => {
+const parseToken = (rawToken, precedingText = "") => {
     const [rawType, rawOptions] = rawToken.split(/:(.*)/s);
     const type = normalizeTokenType(rawType);
+    const extendedToken = parseExtendedQuestionToken(
+        rawToken,
+        DEFAULT_MC_OPTIONS
+    );
+    if (extendedToken) return extendedToken;
 
     if (textareaTypes.has(type)) {
         return {
@@ -287,6 +280,7 @@ const parseToken = (rawToken) => {
         return {
             kind: "input",
             width: parseSingleDimension(rawOptions, "ch"),
+            ...parseWordLimit(rawOptions, precedingText),
         };
     }
 
@@ -341,22 +335,6 @@ const parseToken = (rawToken) => {
     }
 
     if (
-        type === "matchingheadings" ||
-        type === "matching" ||
-        type === "match" ||
-        type === "headings" ||
-        type === "heading"
-    ) {
-        return {
-            kind: "select",
-            options: parseOptionsStrict(rawOptions).length
-                ? parseOptionsStrict(rawOptions)
-                : DEFAULT_MC_OPTIONS,
-            includeEmpty: true,
-        };
-    }
-
-    if (
         type === "mcq"
     ) {
         return { kind: "radio", ...parseMcqOptions(rawOptions) };
@@ -384,7 +362,7 @@ const getQuestionDefs = (html) => {
 
     while ((match = regex.exec(html))) {
         const parsed = parseToken(match[1]);
-        if (!parsed) continue;
+        if (!parsed || parsed.countQuestion === false) continue;
 
         defs.push({
             type:
@@ -411,6 +389,8 @@ function ListeningTest() {
     const [test, setTest] = useState(null);
     const [parts, setParts] = useState([]);
     const [activePart, setActivePart] = useState(0);
+    const [activeQuestion, setActiveQuestion] = useState(0);
+    const [reviewFlags, setReviewFlags] = useState([]);
     const [userAnswers, setUserAnswers] = useState([]);
     const [results, setResults] = useState(null);
     const [scoreSummary, setScoreSummary] = useState(null);
@@ -423,9 +403,20 @@ function ListeningTest() {
     const startedAtRef = useRef(new Date());
     const [error, setError] = useState(null);
     const audioRef = useRef(null);
-    const [totalAudioSeconds, setTotalAudioSeconds] = useState(0);
-    const autoSubmitTimerRef = useRef(null);
-    const autoStartPendingRef = useRef(false);
+    const testWrapperRef = useRef(null);
+    const lastAudioTimeRef = useRef(0);
+    const [secondsLeft, setSecondsLeft] = useState(1800);
+    const [readSeconds, setReadSeconds] = useState(30);
+    const [reviewSeconds, setReviewSeconds] = useState(120);
+    const [listeningStage, setListeningStage] = useState("reading");
+    const [playedParts, setPlayedParts] = useState([]);
+    const [unlockedPart, setUnlockedPart] = useState(0);
+    const [testHidden, setTestHidden] = useState(false);
+    const [fontSize, setFontSize] = useState("m");
+    const [background, setBackground] = useState("white");
+    const [mobilePane, setMobilePane] = useState("questions");
+    const [isFullscreen, setIsFullscreen] = useState(false);
+    const isSubmittingRef = useRef(false);
     const [listeningHighlights, setListeningHighlights] = useState([]);
     const [highlightMenu, setHighlightMenu] = useState({
         visible: false,
@@ -439,22 +430,6 @@ function ListeningTest() {
     const questionsContentRef = useRef(null);
     const selectionOffsetsRef = useRef(null);
     const selectionTargetRef = useRef(null);
-
-    const audioUrls = useMemo(() => {
-        const urls = [];
-        const fallback = test?.audioUrl || "";
-
-        if (parts?.length) {
-            parts.forEach((part) => {
-                const url = part?.audioUrl || fallback;
-                if (url) urls.push(url);
-            });
-        } else if (fallback) {
-            urls.push(fallback);
-        }
-
-        return Array.from(new Set(urls));
-    }, [parts, test?.audioUrl]);
 
     useEffect(() => {
         const fetchTest = async () => {
@@ -484,6 +459,7 @@ function ListeningTest() {
 
                 setParts(incomingParts);
                 setActivePart(0);
+                setActiveQuestion(0);
                 setListeningHighlights(
                     incomingParts.map(() => ({ transcript: [], questions: [] }))
                 );
@@ -498,7 +474,54 @@ function ListeningTest() {
                     const length = defs.length || (part.questions || []).length;
                     return Array(length).fill("");
                 });
-                setUserAnswers(answers);
+                let draft = null;
+                if (mode === "solving") {
+                    try {
+                        draft = JSON.parse(localStorage.getItem(`ielts-listening-draft:${id}`) || "null");
+                    } catch (draftError) {
+                        console.warn("Listening draft could not be restored.", draftError);
+                    }
+                }
+                setUserAnswers(answers.map((empty, partIndex) =>
+                    Array.isArray(draft?.answers?.[partIndex])
+                        ? empty.map((_, questionIndex) => draft.answers[partIndex][questionIndex] || "")
+                        : empty
+                ));
+                setReviewFlags(answers.map((empty, partIndex) =>
+                    empty.map((_, questionIndex) => Boolean(draft?.reviewFlags?.[partIndex]?.[questionIndex]))
+                ));
+                if (Array.isArray(draft?.listeningHighlights)) {
+                    setListeningHighlights(incomingParts.map((_, partIndex) =>
+                        draft.listeningHighlights[partIndex] || { transcript: [], questions: [] }
+                    ));
+                }
+                const restoredPlayedParts = incomingParts.map((_, partIndex) =>
+                    Boolean(draft?.playedParts?.[partIndex])
+                );
+                const restoredActivePart = Number.isInteger(draft?.activePart)
+                    ? Math.min(Math.max(draft.activePart, 0), incomingParts.length - 1)
+                    : 0;
+                setActivePart(restoredActivePart);
+                setActiveQuestion(Number.isInteger(draft?.activeQuestion) ? draft.activeQuestion : 0);
+                setPlayedParts(restoredPlayedParts);
+                setUnlockedPart(
+                    Math.min(
+                        incomingParts.length - 1,
+                        Math.max(Number.isInteger(draft?.unlockedPart) ? draft.unlockedPart : 0,
+                            draft?.listeningStage === "audio" ? restoredActivePart + 1 : 0)
+                    )
+                );
+                setSecondsLeft(Number.isInteger(draft?.secondsLeft) && draft.secondsLeft > 0 ? draft.secondsLeft : 1800);
+                setReadSeconds(mode === "resolving" ? 0 : 30);
+                setReviewSeconds(Number.isInteger(draft?.reviewSeconds) ? draft.reviewSeconds : 120);
+                const restoredStage = draft?.listeningStage === "audio"
+                    ? (restoredActivePart === incomingParts.length - 1 ? "review" : "between")
+                    : ["reading", "ready", "between", "review"].includes(draft?.listeningStage)
+                        ? draft.listeningStage
+                        : "reading";
+                setListeningStage(mode === "resolving" ? "ready" : restoredStage);
+                setFontSize(["s", "m", "l"].includes(draft?.fontSize) ? draft.fontSize : "m");
+                setBackground(["white", "yellow", "dark"].includes(draft?.background) ? draft.background : "white");
             } catch (err) {
                 console.error("Test yuklashda xatolik:", err);
                 setError("Test yuklashda xatolik yuz berdi.");
@@ -506,6 +529,27 @@ function ListeningTest() {
         };
         fetchTest();
     }, [id, token, mode]);
+
+    useEffect(() => {
+        if (!test || mode !== "solving" || !userAnswers.length) return;
+        localStorage.setItem(
+            `ielts-listening-draft:${id}`,
+            JSON.stringify({
+                answers: userAnswers,
+                reviewFlags,
+                secondsLeft,
+                reviewSeconds,
+                listeningHighlights,
+                playedParts,
+                activePart,
+                activeQuestion,
+                unlockedPart,
+                listeningStage,
+                fontSize,
+                background,
+            })
+        );
+    }, [test, id, mode, userAnswers, reviewFlags, secondsLeft, reviewSeconds, listeningHighlights, playedParts, activePart, activeQuestion, unlockedPart, listeningStage, fontSize, background]);
 
     useEffect(() => {
         const transcript = transcriptContentRef.current;
@@ -518,9 +562,9 @@ function ListeningTest() {
             [questions, partHighlights.questions || []],
         ].forEach(([container, highlights]) => {
             if (!container) return;
-            highlights.forEach(({ start, end, className }) => {
+            highlights.forEach(({ start, end, className, note }) => {
                 const range = createRangeFromOffsets(container, { start, end });
-                if (range) wrapRangeInClass(container, range, className);
+                if (range) wrapRangeInClass(container, range, className, note);
             });
         });
     }, [activePart, listeningHighlights, parts, userAnswers]);
@@ -556,53 +600,6 @@ function ListeningTest() {
         return () => document.removeEventListener("mousedown", handleDocumentMouseDown);
     }, []);
 
-    useEffect(() => {
-        let isActive = true;
-        setTotalAudioSeconds(0);
-
-        if (!audioUrls.length) return () => {};
-
-        const loadDuration = (url) =>
-            new Promise((resolve) => {
-                const audio = new Audio();
-                audio.preload = "metadata";
-                audio.src = url;
-
-                const finalize = (duration) => {
-                    audio.removeAttribute("src");
-                    audio.load();
-                    resolve(duration);
-                };
-
-                audio.addEventListener(
-                    "loadedmetadata",
-                    () => {
-                        const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
-                        finalize(duration);
-                    },
-                    { once: true }
-                );
-
-                audio.addEventListener(
-                    "error",
-                    () => {
-                        finalize(0);
-                    },
-                    { once: true }
-                );
-            });
-
-        Promise.all(audioUrls.map(loadDuration)).then((durations) => {
-            if (!isActive) return;
-            const total = durations.reduce((sum, value) => sum + (value || 0), 0);
-            setTotalAudioSeconds(total);
-        });
-
-        return () => {
-            isActive = false;
-        };
-    }, [audioUrls]);
-
     const handleChange = (val, index) => {
         setUserAnswers((prev) => {
             const next = prev.map((answers) => [...answers]);
@@ -612,17 +609,116 @@ function ListeningTest() {
         });
     };
 
+    const questionCounts = useMemo(
+        () => parts.map((part) =>
+            getQuestionDefs(part.testText || "").length || part.questions?.length || 0
+        ),
+        [parts]
+    );
+    const questionOffsets = useMemo(() => {
+        let total = 0;
+        return questionCounts.map((count) => {
+            const offset = total;
+            total += count;
+            return offset;
+        });
+    }, [questionCounts]);
+
+    const toggleReviewFlag = (partIndex, questionIndex) => {
+        setReviewFlags((previous) => {
+            const next = previous.map((flags) => [...flags]);
+            if (!next[partIndex]) next[partIndex] = [];
+            next[partIndex][questionIndex] = !next[partIndex][questionIndex];
+            return next;
+        });
+    };
+
+    const navigateToQuestion = (partIndex, questionIndex) => {
+        if (partIndex > unlockedPart || (listeningStage === "audio" && partIndex !== activePart)) return;
+        const isReviewing = listeningStage === "review";
+        setActivePart(partIndex);
+        setActiveQuestion(questionIndex);
+        if (partIndex !== activePart && !isReviewing) {
+            setListeningStage(playedParts[partIndex] ? "between" : "reading");
+            if (!playedParts[partIndex]) setReadSeconds(30);
+        }
+    };
+
+    const moveQuestion = (direction) => {
+        let nextPart = activePart;
+        let nextQuestion = activeQuestion + direction;
+        if (nextQuestion < 0 && activePart > 0) {
+            nextPart -= 1;
+            nextQuestion = (questionCounts[nextPart] || 1) - 1;
+        } else if (nextQuestion >= (questionCounts[activePart] || 0) && activePart < questionCounts.length - 1) {
+            nextPart += 1;
+            nextQuestion = 0;
+        }
+        if (nextQuestion >= 0 && nextQuestion < (questionCounts[nextPart] || 0)) {
+            navigateToQuestion(nextPart, nextQuestion);
+        }
+    };
+
+    const selectPart = (partIndex) => {
+        if (partIndex > unlockedPart || listeningStage === "audio") return;
+        setActivePart(partIndex);
+        setActiveQuestion(0);
+        if (listeningStage === "review") {
+            return;
+        }
+        if (playedParts[partIndex]) {
+            setListeningStage("between");
+        } else {
+            setReadSeconds(30);
+            setListeningStage("reading");
+        }
+    };
+
+    const startCurrentAudio = async () => {
+        if (!audioRef.current || listeningStage !== "ready" || playedParts[activePart]) return;
+        setPlayedParts((previous) => previous.map((played, index) => index === activePart || played));
+        setListeningStage("audio");
+        lastAudioTimeRef.current = 0;
+        try {
+            await audioRef.current.play();
+        } catch (playError) {
+            setPlayedParts((previous) => previous.map((played, index) => index === activePart ? false : played));
+            setListeningStage("ready");
+            setScoreSaveError(playError.message || "Audio could not be played.");
+        }
+    };
+
+    const handlePartAudioEnded = () => {
+        setPlayedParts((previous) => previous.map((played, index) => index === activePart || played));
+        if (activePart === parts.length - 1) {
+            setListeningStage("review");
+            setReviewSeconds(120);
+        } else {
+            setListeningStage("between");
+            setUnlockedPart((current) => Math.max(current, activePart + 1));
+        }
+    };
+
+    const continueToNextPart = () => {
+        if (activePart >= parts.length - 1) return;
+        const nextPart = activePart + 1;
+        setActivePart(nextPart);
+        setActiveQuestion(0);
+        setReadSeconds(30);
+        setListeningStage("reading");
+    };
+
+    const formatCountdown = (seconds) =>
+        `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+
     const handleSubmit = useCallback(async () => {
         if (!test || results) return;
+        if (isSubmittingRef.current) return;
+        isSubmittingRef.current = true;
 
         if (audioRef.current) {
             audioRef.current.pause();
         }
-        if (autoSubmitTimerRef.current) {
-            clearTimeout(autoSubmitTimerRef.current);
-            autoSubmitTimerRef.current = null;
-        }
-
         let resultSaved = false;
         setScoreSummary(null);
         setScoreSaveError("");
@@ -693,48 +789,70 @@ function ListeningTest() {
                 );
             }
         } finally {
+            isSubmittingRef.current = false;
             setSavingScore(false);
         }
     }, [test, parts, userAnswers, results, mode, solvingAttemptId, homeworkId]);
 
-    const startAutoTimer = useCallback(() => {
-        if (results) return;
-        if (totalAudioSeconds <= 0) {
-            autoStartPendingRef.current = true;
-            return;
-        }
-        if (autoSubmitTimerRef.current) return;
-
-        autoSubmitTimerRef.current = setTimeout(() => {
-            autoSubmitTimerRef.current = null;
-            if (audioRef.current) {
-                audioRef.current.pause();
-            }
-            handleSubmit();
-        }, Math.ceil(totalAudioSeconds * 1000));
-    }, [handleSubmit, results, totalAudioSeconds]);
+    useAutoSubmitAtZero(
+        secondsLeft,
+        mode !== "resolving" && !results && !savingScore,
+        handleSubmit
+    );
+    useAutoSubmitAtZero(
+        reviewSeconds,
+        listeningStage === "review" && mode !== "resolving" && !results && !savingScore,
+        handleSubmit
+    );
 
     useEffect(() => {
-        if (autoStartPendingRef.current && totalAudioSeconds > 0) {
-            startAutoTimer();
-            autoStartPendingRef.current = false;
-        }
-    }, [totalAudioSeconds, startAutoTimer]);
+        if (mode === "resolving" || results || !test) return undefined;
+        const timer = window.setInterval(() => {
+            setSecondsLeft((seconds) => Math.max(0, seconds - 1));
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [mode, results, test]);
 
     useEffect(() => {
-        if (results && autoSubmitTimerRef.current) {
-            clearTimeout(autoSubmitTimerRef.current);
-            autoSubmitTimerRef.current = null;
-        }
-    }, [results]);
+        if (!test || listeningStage !== "reading" || readSeconds <= 0) return undefined;
+        const timer = window.setInterval(() => {
+            setReadSeconds((seconds) => Math.max(0, seconds - 1));
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [test, listeningStage, readSeconds]);
 
     useEffect(() => {
-        autoStartPendingRef.current = false;
-        if (autoSubmitTimerRef.current) {
-            clearTimeout(autoSubmitTimerRef.current);
-            autoSubmitTimerRef.current = null;
+        if (listeningStage === "reading" && readSeconds === 0) {
+            setListeningStage("ready");
         }
-    }, [id]);
+    }, [listeningStage, readSeconds]);
+
+    useEffect(() => {
+        if (listeningStage !== "review" || reviewSeconds <= 0) return undefined;
+        const timer = window.setInterval(() => {
+            setReviewSeconds((seconds) => Math.max(0, seconds - 1));
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [listeningStage, reviewSeconds]);
+
+    useEffect(() => {
+        const handleFullscreenChange = () => {
+            setIsFullscreen(document.fullscreenElement === testWrapperRef.current);
+        };
+        document.addEventListener("fullscreenchange", handleFullscreenChange);
+        return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    }, []);
+
+    useEffect(() => {
+        if (activePart < 0 || !questionsContentRef.current) return;
+        const target = questionsContentRef.current.querySelector(
+            `[data-question-index="${activeQuestion}"]`
+        );
+        if (target) {
+            target.scrollIntoView({ behavior: "smooth", block: "center" });
+            target.querySelector("input, select, textarea")?.focus({ preventScroll: true });
+        }
+    }, [activePart, activeQuestion]);
 
     const hideHighlightMenu = () => {
         setHighlightMenu((previous) =>
@@ -812,7 +930,7 @@ function ListeningTest() {
         });
     };
 
-    const applyListeningHighlight = (className) => {
+    const applyListeningHighlight = (className, note = "") => {
         const target = selectionTargetRef.current;
         const offsets = selectionOffsetsRef.current;
         if (!target || !offsets) return;
@@ -826,7 +944,7 @@ function ListeningTest() {
             const remaining = current.filter(
                 (item) => item.end <= offsets.start || item.start >= offsets.end
             );
-            if (className) remaining.push({ ...offsets, className });
+            if (className) remaining.push({ ...offsets, className, note });
             partHighlights[target] = remaining;
             next[activePart] = partHighlights;
             return next;
@@ -839,43 +957,20 @@ function ListeningTest() {
     };
 
     const renderHighlightToolbar = () => (
-        <div
-            className="listening-highlight-toolbar"
-            style={{ top: highlightMenu.top, left: highlightMenu.left }}
+        <HighlightPopover
+            top={highlightMenu.top}
+            left={highlightMenu.left}
+            onHighlight={(className) => applyListeningHighlight(className)}
+            onAddNote={() => {
+                const note = window.prompt("Add a note for this selection:");
+                if (note?.trim()) applyListeningHighlight("highlight-note", note.trim());
+            }}
+            onClear={() => applyListeningHighlight("")}
             onMouseDown={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
             }}
-        >
-            <button
-                className="highlight-btn highlight-yellow-btn"
-                onClick={() => applyListeningHighlight("highlight-yellow")}
-                type="button"
-            >
-                Yellow
-            </button>
-            <button
-                className="highlight-btn highlight-green-btn"
-                onClick={() => applyListeningHighlight("highlight-green")}
-                type="button"
-            >
-                Green
-            </button>
-            <button
-                className="highlight-btn highlight-blue-btn"
-                onClick={() => applyListeningHighlight("highlight-blue")}
-                type="button"
-            >
-                Blue
-            </button>
-            <button
-                className="highlight-btn highlight-remove-btn"
-                onClick={() => applyListeningHighlight("")}
-                type="button"
-            >
-                Remove
-            </button>
-        </div>
+        />
     );
 
     const renderQuestionHTML = (part, partIndex) => {
@@ -895,11 +990,18 @@ function ListeningTest() {
         };
 
         const renderTokenElement = (parsed, currentIndex, key) => {
+            const questionNumber = (questionOffsets[partIndex] || 0) + currentIndex + 1;
             if (parsed.kind === "input") {
                 return (
-                    <span key={key} className="answer-inline">
+                    <span key={key} className="answer-inline question-completion-gap">
+                        {formatWordLimit(parsed) ? (
+                            <small className="question-word-limit">
+                                {formatWordLimit(parsed)}
+                            </small>
+                        ) : null}
                         <input
                             type="text"
+                            aria-label={`Answer for question ${questionNumber}`}
                             style={parsed.width ? { width: parsed.width } : undefined}
                             value={answers[currentIndex] || ""}
                             onChange={(e) => handleChange(e.target.value, currentIndex)}
@@ -915,6 +1017,7 @@ function ListeningTest() {
                     <span key={key} className="answer-inline">
                         <textarea
                             rows={3}
+                            aria-label={`Answer for question ${questionNumber}`}
                             style={parsed.width ? { width: parsed.width } : undefined}
                             value={answers[currentIndex] || ""}
                             onChange={(e) => handleChange(e.target.value, currentIndex)}
@@ -926,21 +1029,50 @@ function ListeningTest() {
             }
 
             if (parsed.kind === "select") {
+                const disabledOptions = parsed.reusable === false
+                    ? getDisabledMatchingOptions({
+                        html: part?.testText || "",
+                        parseToken,
+                        answers,
+                        currentIndex,
+                        matchingGroupKey: parsed.matchingGroupKey,
+                    })
+                    : [];
                 return (
                     <span key={key} className="answer-inline">
                         <select
+                            aria-label={`Answer for question ${questionNumber}`}
                             value={answers[currentIndex] || ""}
                             onChange={(e) => handleChange(e.target.value, currentIndex)}
                             disabled={!!results}
                         >
                             {parsed.includeEmpty !== false && <option value=""></option>}
                             {parsed.options.map((opt, optIndex) => (
-                                <option key={`select-${currentIndex}-${optIndex}`} value={opt}>
+                                <option
+                                    key={`select-${currentIndex}-${optIndex}`}
+                                    value={opt}
+                                    disabled={disabledOptions.some(
+                                        (used) => used.toLowerCase() === opt.toLowerCase()
+                                    )}
+                                >
                                     {opt}
                                 </option>
                             ))}
                         </select>
                         {renderFeedback(currentIndex)}
+                    </span>
+                );
+            }
+
+            if (parsed.kind === "example") {
+                return (
+                    <span key={key} className="answer-inline matching-example">
+                        Example
+                        <select value={parsed.exampleValue} disabled>
+                            {parsed.options.map((option) => (
+                                <option key={option} value={option}>{option}</option>
+                            ))}
+                        </select>
                     </span>
                 );
             }
@@ -957,6 +1089,7 @@ function ListeningTest() {
                                 <label key={`multi-${partIndex}-${currentIndex}-${optIndex}`}>
                                     <input
                                         type="checkbox"
+                                        aria-label={`Question ${questionNumber}, option ${opt}`}
                                         checked={checked}
                                         onChange={() => {
                                             const nextValue = toggleMultiValue(
@@ -990,6 +1123,7 @@ function ListeningTest() {
                                         type="radio"
                                         name={`radio-${partIndex}-${currentIndex}`}
                                         value={opt}
+                                        aria-label={`Question ${questionNumber}, option ${opt}`}
                                         checked={answers[currentIndex] === opt}
                                         onChange={(e) =>
                                             handleChange(e.target.value, currentIndex)
@@ -1012,6 +1146,7 @@ function ListeningTest() {
                                         type="radio"
                                         name={`radio-${partIndex}-${currentIndex}`}
                                         value={opt}
+                                        aria-label={`Question ${questionNumber}, option ${opt}`}
                                         checked={answers[currentIndex] === opt}
                                         onChange={(e) => handleChange(e.target.value, currentIndex)}
                                         disabled={!!results}
@@ -1032,8 +1167,16 @@ function ListeningTest() {
             html: part?.testText || "",
             parseToken,
             rootKey: `listening-${partIndex}`,
-            renderToken: ({ parsed, currentIndex, key }) =>
-                renderTokenElement(parsed, currentIndex, key),
+            renderToken: ({ parsed, currentIndex, key }) => (
+                <span
+                    key={key}
+                    className={activeQuestion === currentIndex ? "listening-question-anchor is-current" : "listening-question-anchor"}
+                    data-question-index={currentIndex}
+                    aria-label={`Question ${(questionOffsets[partIndex] || 0) + currentIndex + 1}`}
+                >
+                    {renderTokenElement(parsed, currentIndex, `answer-${key}`)}
+                </span>
+            ),
         });
     };
 
@@ -1044,10 +1187,9 @@ function ListeningTest() {
     const partAnswers = userAnswers[activePart] || [];
     const partResults = results?.[activePart] || [];
     const audioSrc = activePartData?.audioUrl || test?.audioUrl || "";
-    const shouldAutoSubmitOnEnded = audioUrls.length <= 1;
     const totalAudioLabel = mode === "resolving"
         ? "No Time Limit"
-        : totalAudioSeconds > 0 ? formatDuration(totalAudioSeconds) : audioUrls.length ? "Hisoblanmoqda..." : "—";
+        : formatCountdown(secondsLeft);
     const completedResult = useMemo(() => {
         if (!scoreSummary || !test) return null;
 
@@ -1082,17 +1224,50 @@ function ListeningTest() {
     if (!test) return <p>Loading test...</p>;
 
     return (
-        <div className="listeningform">
+        <div
+            className={`listeningform test-font-${fontSize} test-background-${background}${testHidden ? " is-hidden" : ""}`}
+            ref={testWrapperRef}
+        >
             <header>
                 <div className="listening-header-left">
                     <h1>{test.title || "Listening Test"}</h1>
                     <span className="listening-time">
-                        {mode === "resolving" ? "Resolving Mode · " : "Audio time: "}{totalAudioLabel}
+                        {mode === "resolving" ? "Resolving Mode · " : `Time remaining: ${totalAudioLabel}`}
                     </span>
                 </div>
-                <Link to="/listening" className="menu-item">
-                    All IELTS Listening Tests
-                </Link>
+                <div className="listening-header-controls">
+                    <TestSettings
+                        fontSize={fontSize}
+                        setFontSize={setFontSize}
+                        background={background}
+                        setBackground={setBackground}
+                    />
+                    <button
+                        type="button"
+                        className="listening-test-button"
+                        onClick={() => setTestHidden((hidden) => !hidden)}
+                    >
+                        {testHidden ? "Resume test" : "Hide"}
+                    </button>
+                    <button
+                        type="button"
+                        className="listening-test-button"
+                        onClick={async () => {
+                            try {
+                                if (document.fullscreenElement) await document.exitFullscreen();
+                                else await testWrapperRef.current?.requestFullscreen?.();
+                            } catch (fullscreenError) {
+                                setScoreSaveError(fullscreenError.message || "Fullscreen is unavailable.");
+                            }
+                        }}
+                        aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                    >
+                        {isFullscreen ? "Exit full screen" : "Full screen"}
+                    </button>
+                    <Link to="/listening" className="menu-item">
+                        All IELTS Listening Tests
+                    </Link>
+                </div>
             </header>
 
             {parts.length > 1 && (
@@ -1102,7 +1277,9 @@ function ListeningTest() {
                             key={`part-tab-${i}`}
                             type="button"
                             className={activePart === i ? "active" : ""}
-                            onClick={() => setActivePart(i)}
+                            onClick={() => selectPart(i)}
+                            disabled={i > unlockedPart || listeningStage === "audio"}
+                            aria-current={activePart === i ? "step" : undefined}
                         >
                             Part {i + 1}
                         </button>
@@ -1111,13 +1288,34 @@ function ListeningTest() {
             )}
 
             <div className="media-section">
-                <div className="audio-player">
+                <div className="listening-audio-stage" aria-live="polite">
                     <audio
-                        key={audioSrc || "no-audio"}
+                        key={`${activePart}-${audioSrc || "no-audio"}`}
                         ref={audioRef}
-                        controls
-                        onEnded={mode === "solving" && shouldAutoSubmitOnEnded ? handleSubmit : undefined}
-                        onPlay={mode === "solving" ? startAutoTimer : undefined}
+                        controls={false}
+                        preload="auto"
+                        onPlay={() => {
+                            setPlayedParts((previous) => previous.map((played, index) => index === activePart || played));
+                            setListeningStage("audio");
+                        }}
+                        onTimeUpdate={(event) => {
+                            lastAudioTimeRef.current = event.currentTarget.currentTime;
+                        }}
+                        onSeeking={(event) => {
+                            if (Math.abs(event.currentTarget.currentTime - lastAudioTimeRef.current) > 0.25) {
+                                event.currentTarget.currentTime = lastAudioTimeRef.current;
+                            }
+                        }}
+                        onPause={() => {
+                            if (
+                                listeningStage === "audio" &&
+                                !isSubmittingRef.current &&
+                                !audioRef.current?.ended
+                            ) {
+                                audioRef.current?.play().catch(() => {});
+                            }
+                        }}
+                        onEnded={handlePartAudioEnded}
                     >
                         <source
                             src={audioSrc || undefined}
@@ -1125,11 +1323,44 @@ function ListeningTest() {
                         />
                         Sizning brauzeringiz audio qo‘llab-quvvatlamaydi.
                     </audio>
+                    {listeningStage === "reading" ? (
+                        <p role="status">Read the questions for Part {activePart + 1}. Audio starts in {readSeconds} seconds.</p>
+                    ) : null}
+                    {listeningStage === "ready" ? (
+                        <button
+                            className="listening-test-button listening-test-button--primary"
+                            type="button"
+                            onClick={startCurrentAudio}
+                            disabled={playedParts[activePart]}
+                        >
+                            Start Part {activePart + 1} audio
+                        </button>
+                    ) : null}
+                    {listeningStage === "audio" ? <p role="status">Part {activePart + 1} audio is playing. It cannot be paused or replayed.</p> : null}
+                    {listeningStage === "between" && activePart < parts.length - 1 ? (
+                        <button className="listening-test-button listening-test-button--primary" type="button" onClick={continueToNextPart}>
+                            Continue to Part {activePart + 2}
+                        </button>
+                    ) : null}
+                    {listeningStage === "review" ? (
+                        <p className="listening-review-timer" role="status">
+                            Review your answers: {formatCountdown(reviewSeconds)}
+                        </p>
+                    ) : null}
+                </div>
+
+                <div className="listening-mobile-toggle" role="group" aria-label="Choose test pane">
+                    <button type="button" aria-pressed={mobilePane === "transcript"} onClick={() => setMobilePane("transcript")}>
+                        Transcript
+                    </button>
+                    <button type="button" aria-pressed={mobilePane === "questions"} onClick={() => setMobilePane("questions")}>
+                        Questions
+                    </button>
                 </div>
 
                 {hasTextQuestions ? (
                     <div
-                        className={`listening-text-layout ${
+                        className={`listening-text-layout ${mobilePane === "transcript" ? "show-transcript" : "show-questions"} ${
                             activePartData?.transcript?.trim() ? "has-transcript" : ""
                         }`}
                     >
@@ -1158,6 +1389,10 @@ function ListeningTest() {
                             onMouseUp={handleListeningSelection}
                             onKeyUp={handleListeningSelection}
                             onScroll={hideHighlightMenu}
+                            onFocusCapture={(event) => {
+                                const anchor = event.target.closest("[data-question-index]");
+                                if (anchor) setActiveQuestion(Number(anchor.dataset.questionIndex));
+                            }}
                         >
                             {highlightMenu.visible &&
                                 highlightMenu.target === "questions" &&
@@ -1195,6 +1430,7 @@ function ListeningTest() {
                                     {q.type === "text" ? (
                                         <input
                                             type="text"
+                                            aria-label={`Answer for question ${(questionOffsets[activePart] || 0) + i + 1}`}
                                             value={partAnswers[i] || ""}
                                             onChange={(e) => handleChange(e.target.value, i)}
                                             disabled={!!results}
@@ -1202,6 +1438,7 @@ function ListeningTest() {
                                         />
                                     ) : q.type === "yn" ? (
                                         <select
+                                            aria-label={`Answer for question ${(questionOffsets[activePart] || 0) + i + 1}`}
                                             value={partAnswers[i] || ""}
                                             onChange={(e) => handleChange(e.target.value, i)}
                                             disabled={!!results}
@@ -1214,6 +1451,7 @@ function ListeningTest() {
                                         </select>
                                     ) : (
                                         <select
+                                            aria-label={`Answer for question ${(questionOffsets[activePart] || 0) + i + 1}`}
                                             value={partAnswers[i] || ""}
                                             onChange={(e) => handleChange(e.target.value, i)}
                                             disabled={!!results}
@@ -1243,18 +1481,37 @@ function ListeningTest() {
                 )}
             </div>
 
-            {!results ? (
-                <>
-                    <button className="submit-btn" onClick={handleSubmit} disabled={savingScore}>
-                        {savingScore ? "Saving..." : "Javobni yuborish"}
-                    </button>
-                    {scoreSaveError ? (
-                        <p role="alert" style={{ color: "var(--u-danger)" }}>
-                            {scoreSaveError}
-                        </p>
-                    ) : null}
-                </>
-            ) : completedResult && !isResultModalOpen ? (
+            <div className="listening-bottom-bar">
+                {!results ? (
+                    <>
+                        <StudentTestNavigation
+                            moduleName="Listening"
+                            parts={parts.map((part, partIndex) => ({
+                                count: questionCounts[partIndex] || 0,
+                                answered: (userAnswers[partIndex] || []).filter((answer) => String(answer || "").trim()).length,
+                                answers: userAnswers[partIndex] || [],
+                                startNumber: (questionOffsets[partIndex] || 0) + 1,
+                            }))}
+                            activePart={activePart}
+                            activeQuestion={activeQuestion}
+                            reviewFlags={reviewFlags}
+                            onSelectPart={selectPart}
+                            onSelectQuestion={navigateToQuestion}
+                            onToggleReview={toggleReviewFlag}
+                            onMoveQuestion={moveQuestion}
+                        />
+                        <div className="listening-bottom-actions">
+                            <button className="submit-btn" onClick={handleSubmit} disabled={savingScore}>
+                                {savingScore ? "Saving..." : "Submit answers"}
+                            </button>
+                        </div>
+                        {scoreSaveError ? (
+                            <p role="alert" style={{ color: "var(--u-danger)" }}>
+                                {scoreSaveError}
+                            </p>
+                        ) : null}
+                    </>
+                ) : completedResult && !isResultModalOpen ? (
                 <button
                     className="submit-btn"
                     type="button"
@@ -1262,6 +1519,21 @@ function ListeningTest() {
                 >
                     Natijani ko‘rish
                 </button>
+                ) : null}
+            </div>
+
+            {testHidden ? (
+                <div className="listening-hidden-overlay" role="dialog" aria-modal="false" aria-label="Test hidden">
+                    <p>Test content is hidden.</p>
+                    <button
+                        type="button"
+                        className="listening-test-button listening-test-button--primary"
+                        onClick={() => setTestHidden(false)}
+                        autoFocus
+                    >
+                        Resume test
+                    </button>
+                </div>
             ) : null}
 
             {completedResult && isResultModalOpen ? (

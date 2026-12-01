@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import axios from "../../Api/Axios";
 import {
     parseAnswerKey,
@@ -18,13 +18,16 @@ const getErrorMessage = (error) => {
     );
 };
 
-function ImportTools({ module, onTextImport, onFileImport }) {
+function ImportTools({ module, onTextImport, onFileImport, onRetryReady }) {
     const [showBulkImport, setShowBulkImport] = useState(false);
     const [bulkQuestionText, setBulkQuestionText] = useState("");
     const [bulkAnswerText, setBulkAnswerText] = useState("");
     const [isAiImporting, setIsAiImporting] = useState(false);
     const [aiImportError, setAiImportError] = useState("");
+    const [diagnostics, setDiagnostics] = useState(null);
+    const [diagnosticsCopied, setDiagnosticsCopied] = useState(false);
     const aiFileInputRef = useRef(null);
+    const lastAiFileRef = useRef(null);
 
     const importedQuestions = parseQuestionText(bulkQuestionText);
     const importedAnswers = parseAnswerKey(bulkAnswerText);
@@ -36,11 +39,12 @@ function ImportTools({ module, onTextImport, onFileImport }) {
         setShowBulkImport(false);
     };
 
-    const handleAiFileImport = async (event) => {
-        const file = event.target.files?.[0];
+    const processAiFile = useCallback(async (file) => {
         if (!file) return;
 
         setAiImportError("");
+        setDiagnostics(null);
+        setDiagnosticsCopied(false);
         const extension = file.name.split(".").pop()?.toLowerCase();
         if (
             ![
@@ -58,7 +62,6 @@ function ImportTools({ module, onTextImport, onFileImport }) {
             setAiImportError(
                 "Faqat .docx, .pdf, .png, .jpg, .html, .htm, .txt yoki .md fayl yuklang."
             );
-            event.target.value = "";
             return;
         }
 
@@ -70,8 +73,9 @@ function ImportTools({ module, onTextImport, onFileImport }) {
             const response = await axios.post(
                 "/admin/tests/import-file",
                 formData,
-                { timeout: 60000 }
+                { timeout: 240000 }
             );
+            setDiagnostics(response.data?.diagnostics || null);
             const warnings = Array.isArray(response.data?.warnings)
                 ? response.data.warnings
                 : [];
@@ -80,7 +84,52 @@ function ImportTools({ module, onTextImport, onFileImport }) {
             setAiImportError(getErrorMessage(error));
         } finally {
             setIsAiImporting(false);
-            event.target.value = "";
+        }
+    }, [module, onFileImport]);
+
+    const handleAiFileImport = async (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        lastAiFileRef.current = file;
+        await processAiFile(file);
+        event.target.value = "";
+    };
+
+    const retryAiImport = useCallback(() => {
+        if (isAiImporting) return;
+        if (lastAiFileRef.current) {
+            return processAiFile(lastAiFileRef.current);
+        }
+        aiFileInputRef.current?.click();
+    }, [isAiImporting, processAiFile]);
+
+    useEffect(() => {
+        if (!onRetryReady) return undefined;
+        onRetryReady(retryAiImport);
+        return () => onRetryReady(null);
+    }, [onRetryReady, retryAiImport]);
+
+    const handleCopyDiagnostics = async () => {
+        if (!diagnostics) return;
+        const diagnosticsJson = JSON.stringify(diagnostics, null, 2);
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(diagnosticsJson);
+            } else {
+                const textarea = document.createElement("textarea");
+                textarea.value = diagnosticsJson;
+                textarea.setAttribute("readonly", "");
+                textarea.style.position = "fixed";
+                textarea.style.opacity = "0";
+                document.body.appendChild(textarea);
+                textarea.select();
+                const copied = document.execCommand("copy");
+                document.body.removeChild(textarea);
+                if (!copied) throw new Error("Clipboard copy failed.");
+            }
+            setDiagnosticsCopied(true);
+        } catch (_error) {
+            setAiImportError("Debug ma'lumotlarini nusxalab bo'lmadi.");
         }
     };
 
@@ -113,13 +162,26 @@ function ImportTools({ module, onTextImport, onFileImport }) {
             </div>
             {isAiImporting && (
                 <p className="ai-import-status" role="status">
-                    Fayl AI orqali tahlil qilinmoqda. Bu 60 soniyagacha vaqt olishi mumkin.
+                    Fayl AI orqali tahlil qilinmoqda. Bu 4 daqiqagacha vaqt olishi mumkin.
                 </p>
             )}
             {aiImportError && (
                 <p className="ai-import-error" role="alert">
                     {aiImportError}
                 </p>
+            )}
+            {diagnostics && (
+                <details className="ai-import-debug">
+                    <summary>Debug</summary>
+                    <button
+                        className="ai-import-debug-copy"
+                        type="button"
+                        onClick={handleCopyDiagnostics}
+                    >
+                        {diagnosticsCopied ? "Nusxalandi" : "Copy JSON"}
+                    </button>
+                    <pre>{JSON.stringify(diagnostics, null, 2)}</pre>
+                </details>
             )}
             {showBulkImport && (
                 <div className="bulk-import-content">

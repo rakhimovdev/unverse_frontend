@@ -49,6 +49,41 @@
     color: var(--u-danger);
 }
 
+.ai-import-debug {
+    margin: 0 12px 12px;
+    color: var(--u-muted);
+    font-size: 13px;
+}
+
+.ai-import-debug summary {
+    width: fit-content;
+    cursor: pointer;
+    font-weight: 700;
+}
+
+.ai-import-debug-copy {
+    margin: 8px 0;
+    padding: 5px 9px;
+    border: 1px solid var(--u-border);
+    border-radius: 6px;
+    background: var(--u-surface);
+    color: var(--u-ink);
+    cursor: pointer;
+}
+
+.ai-import-debug pre {
+    max-height: 260px;
+    overflow: auto;
+    margin: 0;
+    padding: 8px;
+    border: 1px solid var(--u-border);
+    border-radius: 6px;
+    background: var(--u-control-bg);
+    color: var(--u-control-text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .ai-review-banner {
     margin: 24px 0 0;
     padding: 11px 14px;

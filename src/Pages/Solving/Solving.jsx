@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import axios from "../../Api/Axios";
 import {
@@ -11,6 +11,12 @@ import {
 } from "../../utils/importedTest";
 import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
 import ImportTools from "../../components/ImportTools/ImportTools";
+import {
+    formatWordLimit,
+    getDisabledMatchingOptions,
+    parseExtendedQuestionToken,
+    parseWordLimit,
+} from "../../utils/questionTokenSupport";
 
 import "./Solving.css";
 
@@ -50,16 +56,6 @@ const parseOptions = (rawOptions, fallbackOptions) => {
     ) {
         return YNNG_OPTIONS;
     }
-
-    return cleaned
-        .split("|")
-        .map((opt) => opt.trim())
-        .filter(Boolean);
-};
-
-const parseOptionsStrict = (rawOptions) => {
-    const cleaned = normalizeOptionsString(rawOptions);
-    if (!cleaned) return [];
 
     return cleaned
         .split("|")
@@ -120,6 +116,7 @@ const inputTypes = new Set([
     "input",
     "short",
     "shortanswer",
+    "note",
     "sentence",
     "sentencecompletion",
     "table",
@@ -132,12 +129,20 @@ const inputTypes = new Set([
     "summarycompletion",
 ]);
 
-const parseToken = (rawToken) => {
+const parseToken = (rawToken, precedingText = "") => {
     const [rawType, rawOptions] = rawToken.split(/:(.*)/s);
     const type = normalizeTokenType(rawType);
+    const extendedToken = parseExtendedQuestionToken(
+        rawToken,
+        DEFAULT_MC_OPTIONS
+    );
+    if (extendedToken) return extendedToken;
 
     if (inputTypes.has(type)) {
-        return { kind: "input" };
+        return {
+            kind: "input",
+            ...parseWordLimit(rawOptions, precedingText),
+        };
     }
 
     if (type === "select") {
@@ -162,22 +167,6 @@ const parseToken = (rawToken) => {
         type === "yesnonotgiven"
     ) {
         return { kind: "select", options: YNNG_OPTIONS };
-    }
-
-    if (
-        type === "matchingheadings" ||
-        type === "matching" ||
-        type === "match" ||
-        type === "headings" ||
-        type === "heading"
-    ) {
-        return {
-            kind: "select",
-            options: parseOptionsStrict(rawOptions).length
-                ? parseOptionsStrict(rawOptions)
-                : DEFAULT_MC_OPTIONS,
-            includeEmpty: true,
-        };
     }
 
     if (
@@ -221,7 +210,7 @@ const getQuestionDefs = (html) => {
 
     while ((match = regex.exec(html))) {
         const parsed = parseToken(match[1]);
-        if (!parsed) continue;
+        if (!parsed || parsed.countQuestion === false) continue;
 
         const isMulti = parsed.kind === "multi";
         const max = isMulti ? Math.max(1, Number(parsed.max) || 1) : 1;
@@ -253,15 +242,21 @@ function Preview({ passage, testName, answers = [], onAnswersChange }) {
             renderToken: ({ parsed, currentIndex, key }) => {
                 if (parsed.kind === "input") {
                     return (
-                        <input
-                            key={key}
-                            value={answers[currentIndex] || ""}
-                            onChange={(e) => {
-                                const copy = [...answers];
-                                copy[currentIndex] = e.target.value;
-                                onAnswersChange(copy);
-                            }}
-                        />
+                        <span key={key} className="question-completion-gap">
+                            {formatWordLimit(parsed) ? (
+                                <small className="question-word-limit">
+                                    {formatWordLimit(parsed)}
+                                </small>
+                            ) : null}
+                            <input
+                                value={answers[currentIndex] || ""}
+                                onChange={(e) => {
+                                    const copy = [...answers];
+                                    copy[currentIndex] = e.target.value;
+                                    onAnswersChange(copy);
+                                }}
+                            />
+                        </span>
                     );
                 }
 
@@ -297,6 +292,15 @@ function Preview({ passage, testName, answers = [], onAnswersChange }) {
                 }
 
                 if (parsed.kind === "select") {
+                    const disabledOptions = parsed.reusable === false
+                        ? getDisabledMatchingOptions({
+                            html,
+                            parseToken,
+                            answers,
+                            currentIndex,
+                            matchingGroupKey: parsed.matchingGroupKey,
+                        })
+                        : [];
                     return (
                         <select
                             key={key}
@@ -311,11 +315,30 @@ function Preview({ passage, testName, answers = [], onAnswersChange }) {
                                 <option value=""></option>
                             )}
                             {parsed.options.map((opt, optIndex) => (
-                                <option key={`select-${currentIndex}-${optIndex}`} value={opt}>
+                                <option
+                                    key={`select-${currentIndex}-${optIndex}`}
+                                    value={opt}
+                                    disabled={disabledOptions.some(
+                                        (used) => used.toLowerCase() === opt.toLowerCase()
+                                    )}
+                                >
                                     {opt}
                                 </option>
                             ))}
                         </select>
+                    );
+                }
+
+                if (parsed.kind === "example") {
+                    return (
+                        <span key={key} className="matching-example">
+                            Example
+                            <select value={parsed.exampleValue} disabled>
+                                {parsed.options.map((option) => (
+                                    <option key={option} value={option}>{option}</option>
+                                ))}
+                            </select>
+                        </span>
                     );
                 }
 
@@ -393,15 +416,242 @@ function Preview({ passage, testName, answers = [], onAnswersChange }) {
             </header>
 
             <div className="container-blue">
-                <div
-                    className="reading-half"
-                    dangerouslySetInnerHTML={{
-                        __html: passage.readingText,
-                    }}
-                />
+                <div className="reading-half">
+                    {(passage.imagePreview || passage.imageUrl || passage.imagePath) ? (
+                        <img
+                            className="reading-diagram-image"
+                            src={
+                                passage.imagePreview ||
+                                passage.imageUrl ||
+                                passage.imagePath
+                            }
+                            alt="Passage diagram"
+                        />
+                    ) : null}
+                    <div dangerouslySetInnerHTML={{ __html: passage.readingText }} />
+                </div>
 
                 <div className="test-half">{renderQuestionHTML()}</div>
             </div>
+        </div>
+    );
+}
+
+function AiImportReview({
+    pendingImport,
+    testName,
+    onConfirm,
+    onCancel,
+    onRetry,
+    onUpdate,
+}) {
+    const questionTypeLabels = {
+        mcq: "Multiple choice",
+        checkbox: "Choose multiple answers",
+        tfng: "True / False / Not Given",
+        ynng: "Yes / No / Not Given",
+        "matching-headings": "Matching headings",
+        "matching-information": "Matching information",
+        "matching-features": "Matching features",
+        "matching-sentence-endings": "Matching sentence endings",
+        sentence: "Sentence completion",
+        summary: "Summary completion",
+        "summary-with-list": "Summary completion with a list",
+        note: "Note completion",
+        table: "Table completion",
+        "flow-chart": "Flow-chart completion",
+        "diagram-label": "Diagram label",
+        input: "Short answer",
+        short: "Short answer",
+    };
+
+    return (
+        <div className="ai-review-overlay">
+            <section
+                className="ai-review-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="ai-review-title"
+            >
+                <header className="ai-review-dialog__header">
+                    <div>
+                        <p className="ai-review-dialog__eyebrow">Import review</p>
+                        <h2 id="ai-review-title">
+                            {pendingImport.name || testName || "Untitled Reading test"}
+                        </h2>
+                        <p>
+                            {pendingImport.importedPassageNumbers.length} of 3 passages
+                            detected. Review the extracted passages, question fields,
+                            and answer keys before loading them into the editor.
+                        </p>
+                    </div>
+                </header>
+
+                {pendingImport.warnings.length > 0 && (
+                    <div className="ai-review-dialog__warnings" role="alert">
+                        <strong>Review warnings</strong>
+                        <ul>
+                            {pendingImport.warnings.map((warning, index) => (
+                                <li key={`${index}-${warning}`}>{warning}</li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+
+                <div className="ai-review-passages">
+                    {[1, 2, 3].map((passageNumber) => {
+                        const passage = pendingImport.passages.find(
+                            (item) => Number(item.passageNumber) === passageNumber
+                        );
+                        if (!passage) {
+                            return (
+                                <article
+                                    className="ai-review-passage ai-review-passage--missing"
+                                    key={passageNumber}
+                                >
+                                    <h3>Passage {passageNumber}</h3>
+                                    <p>This passage was not returned by the importer.</p>
+                                </article>
+                            );
+                        }
+
+                        const questionDefinitions = getQuestionDefs(passage.testText);
+                        const weightedQuestionCount = questionDefinitions.reduce(
+                            (count, question) => count + (question.max || 1),
+                            0
+                        );
+                        const unansweredCount = (passage.questions || []).filter(
+                            (question) =>
+                                question.value == null ||
+                                String(question.value).trim() === ""
+                        ).length;
+                        const rawTypes = [
+                            ...new Set(
+                                [...String(passage.testText).matchAll(MARKER_REGEX)].map(
+                                    ([, token]) => token.split(/[:|]/, 1)[0].toLowerCase()
+                                )
+                            ),
+                        ];
+                        const typeSummary = rawTypes
+                            .map((type) => questionTypeLabels[type] || type)
+                            .join(", ");
+
+                        return (
+                            <article className="ai-review-passage" key={passageNumber}>
+                                <header className="ai-review-passage__header">
+                                    <h3>Passage {passageNumber}</h3>
+                                    <ul>
+                                        <li>{weightedQuestionCount} weighted questions</li>
+                                        <li>{typeSummary || "No question types detected"}</li>
+                                        {passage.sourcePages?.length > 0 && (
+                                            <li>
+                                                Source page(s): {passage.sourcePages.join(", ")}
+                                            </li>
+                                        )}
+                                        <li>
+                                            {unansweredCount
+                                                ? `${unansweredCount} answer key field(s) missing`
+                                                : "Answer keys present"}
+                                        </li>
+                                    </ul>
+                                </header>
+                                <div
+                                    className="ai-review-passage__reading"
+                                    dangerouslySetInnerHTML={{
+                                        __html: passage.readingText || "",
+                                    }}
+                                />
+                                <label className="ai-review-passage__editor-label">
+                                    Editable passage text (HTML)
+                                    <textarea
+                                        value={passage.readingText || ""}
+                                        onChange={(event) =>
+                                            onUpdate(
+                                                passageNumber,
+                                                "readingText",
+                                                event.target.value
+                                            )
+                                        }
+                                    />
+                                </label>
+                                <div className="ai-review-passage__questions">
+                                    {renderHtmlWithQuestionTokens({
+                                        html: passage.testText || "",
+                                        parseToken,
+                                        rootKey: `ai-review-${passageNumber}`,
+                                        renderToken: ({ parsed, key }) => (
+                                            <span
+                                                className="ai-review-question-token"
+                                                key={key}
+                                            >
+                                                {parsed.kind === "input"
+                                                    ? "________"
+                                                    : (parsed.options || []).join(" / ") ||
+                                                        "Answer field"}
+                                            </span>
+                                        ),
+                                    })}
+                                </div>
+                                <label className="ai-review-passage__editor-label">
+                                    Editable question HTML
+                                    <textarea
+                                        value={passage.testText || ""}
+                                        onChange={(event) =>
+                                            onUpdate(
+                                                passageNumber,
+                                                "testText",
+                                                event.target.value
+                                            )
+                                        }
+                                    />
+                                </label>
+                                {(passage.questions || []).length > 0 && (
+                                    <div className="ai-review-passage__answers">
+                                        <strong>Extracted answers</strong>
+                                        {(passage.questions || []).map(
+                                            (question, questionIndex) => (
+                                                <label
+                                                    key={`answer-${passageNumber}-${questionIndex}`}
+                                                >
+                                                    Field {questionIndex + 1}
+                                                    <input
+                                                        value={question.value || ""}
+                                                        placeholder="Missing answer"
+                                                        onChange={(event) =>
+                                                            onUpdate(
+                                                                passageNumber,
+                                                                "answer",
+                                                                event.target.value,
+                                                                questionIndex
+                                                            )
+                                                        }
+                                                    />
+                                                </label>
+                                            )
+                                        )}
+                                    </div>
+                                )}
+                            </article>
+                        );
+                    })}
+                </div>
+
+                <footer className="ai-review-dialog__actions">
+                    <button type="button" onClick={onCancel}>
+                        Cancel and choose another file
+                    </button>
+                    <button type="button" onClick={onRetry}>
+                        Retry analysis
+                    </button>
+                    <button
+                        className="ai-review-dialog__confirm"
+                        type="button"
+                        onClick={onConfirm}
+                    >
+                        Load extraction into editor
+                    </button>
+                </footer>
+            </section>
         </div>
     );
 }
@@ -412,6 +662,8 @@ const emptyPassage = {
     readingText: "",
     testText: "",
     questions: [],
+    imageFile: null,
+    imagePreview: null,
 };
 
 const TOKEN_BUTTONS = [
@@ -425,13 +677,49 @@ const TOKEN_BUTTONS = [
     { key: "checkbox2", label: "Checkbox (2)", token: "[[checkbox:2]]" },
     { key: "checkbox3", label: "Checkbox (3)", token: "[[checkbox:3]]" },
     { key: "matching", label: "Matching headings", token: "[[matching-headings]]" },
+    {
+        key: "matching-example",
+        label: "Matching example",
+        token: "[[matching-example:i|ii|iii:example=i]]",
+    },
+    {
+        key: "matching-information",
+        label: "Matching information",
+        token: "[[matching-information:A|B|C|D|E:reusable]]",
+    },
+    {
+        key: "matching-features",
+        label: "Matching features",
+        token: "[[matching-features:A|B|C|D|E:reusable]]",
+    },
+    {
+        key: "matching-endings",
+        label: "Matching sentence endings",
+        token: "[[matching-sentence-endings:A|B|C|D:once]]",
+    },
     { key: "tfng", label: "T/F/NG", token: "[[tfng]]" },
     { key: "short", label: "Short answer", token: "[[short]]" },
+    { key: "note", label: "Note completion (2 words)", token: "[[note:words=2]]" },
     { key: "sentence", label: "Sentence completion", token: "[[sentence]]" },
     { key: "table", label: "Table completion", token: "[[table]]" },
     { key: "diagram", label: "Diagram label", token: "[[diagram-label]]" },
+    {
+        key: "diagram-select",
+        label: "Diagram label (select)",
+        token: "[[diagram-label:A|B|C|D|E]]",
+    },
     { key: "flow", label: "Flow-chart completion", token: "[[flow-chart]]" },
     { key: "summary", label: "Summary completion", token: "[[summary]]" },
+    {
+        key: "summary-limit",
+        label: "Summary (2 words)",
+        token: "[[summary:words=2]]",
+    },
+    {
+        key: "summary-list",
+        label: "Summary (word list)",
+        token: "[[summary-with-list:A|B|C|D]]",
+    },
 ];
 
 export default function CreateReadingTest() {
@@ -442,6 +730,12 @@ export default function CreateReadingTest() {
     const [copiedKey, setCopiedKey] = useState(null);
     const [showAiReviewBanner, setShowAiReviewBanner] = useState(false);
     const [aiImportWarnings, setAiImportWarnings] = useState([]);
+    const [pendingAiImport, setPendingAiImport] = useState(null);
+    const [saveError, setSaveError] = useState("");
+    const retryAiImportRef = useRef(null);
+    const registerAiImportRetry = useCallback((retry) => {
+        retryAiImportRef.current = retry;
+    }, []);
 
     const [passages, setPassages] = useState([
         { ...emptyPassage },
@@ -576,6 +870,7 @@ export default function CreateReadingTest() {
             const existingQuestions = copy[activePassage]?.questions || [];
 
             copy[activePassage] = {
+                ...copy[activePassage],
                 readingText: editorRef.current.innerHTML,
                 testText: html,
                 questions: syncQuestions(html, existingQuestions),
@@ -609,25 +904,105 @@ export default function CreateReadingTest() {
             throw new Error("AI javobida passage topilmadi.");
         }
 
-        const nextPassages = imported.map((passage) => ({
-            ...passage,
-            questions: syncQuestions(passage.testText, passage.questions),
-        }));
+        const nextPassages = [...passages];
+        const importedPassageNumbers = new Set();
+        imported.forEach((passage) => {
+            const passageIndex = Number(passage.passageNumber) - 1;
+            if (!Number.isInteger(passageIndex) || passageIndex < 0 || passageIndex > 2) {
+                throw new Error(
+                    `AI natijasidagi Passage ${passage.passageNumber} raqami noto'g'ri.`
+                );
+            }
+            if (importedPassageNumbers.has(passageIndex)) {
+                throw new Error(
+                    `AI natijasida Passage ${passageIndex + 1} bir necha marta qaytdi.`
+                );
+            }
+            importedPassageNumbers.add(passageIndex);
+            nextPassages[passageIndex] = {
+                ...nextPassages[passageIndex],
+                ...passage,
+                passageNumber: passageIndex + 1,
+                keepInTest: true,
+                questions: syncQuestions(passage.testText, passage.questions),
+            };
+        });
         const warnings = [
             ...new Set([
                 ...importWarnings,
-                ...(Array.isArray(passedWarnings) ? passedWarnings : []),
+                ...(Array.isArray(passedWarnings)
+                    ? passedWarnings.filter(
+                        (warning) =>
+                            typeof warning === "string" && warning.trim()
+                    )
+                    : []),
                 ...getReadingImportWarnings(nextPassages),
             ]),
         ].filter(
             (warning) => typeof warning === "string" && warning.trim()
         );
 
-        setPassages(nextPassages);
-        setAiImportWarnings(warnings);
-        setActivePassage(0);
+        setPendingAiImport({
+            name: json?.name || "",
+            passages: imported,
+            nextPassages,
+            importedPassageNumbers: [...importedPassageNumbers],
+            warnings,
+        });
+    };
+
+    const confirmAiImport = () => {
+        if (!pendingAiImport) return;
+        setPassages(
+            pendingAiImport.nextPassages.map((passage) => ({
+                ...passage,
+                questions: syncQuestions(passage.testText, passage.questions),
+            }))
+        );
+        setAiImportWarnings(pendingAiImport.warnings);
+        setActivePassage(pendingAiImport.importedPassageNumbers[0] - 1);
+        if (pendingAiImport.name) setTestName(pendingAiImport.name);
         setShowAiReviewBanner(true);
         setShowPreview(true);
+        setPendingAiImport(null);
+    };
+
+    const updatePendingAiImport = (
+        passageNumber,
+        field,
+        value,
+        questionIndex
+    ) => {
+        setPendingAiImport((previous) => {
+            if (!previous) return previous;
+            const passages = previous.passages.map((passage) => {
+                if (Number(passage.passageNumber) !== passageNumber) return passage;
+                if (field === "answer") {
+                    const questions = (passage.questions || []).map(
+                        (question, index) =>
+                            index === questionIndex
+                                ? { ...question, value }
+                                : question
+                    );
+                    return { ...passage, questions };
+                }
+                return { ...passage, [field]: value };
+            });
+            const nextPassages = previous.nextPassages.map((passage) => {
+                if (Number(passage.passageNumber) !== passageNumber) return passage;
+                if (field === "answer") {
+                    const questions = (passage.questions || []).map(
+                        (question, index) =>
+                            index === questionIndex
+                                ? { ...question, value }
+                                : question
+                    );
+                    return { ...passage, questions };
+                }
+                return { ...passage, [field]: value };
+            });
+            return { ...previous, passages, nextPassages };
+        });
     };
 
     const addImportedQuestions = (importedQuestions, importedAnswers) => {
@@ -666,6 +1041,27 @@ export default function CreateReadingTest() {
         });
     };
 
+    const handlePassageImageChange = (event) => {
+        const imageFile = event.target.files?.[0] || null;
+        if (!imageFile) return;
+        if (!["image/png", "image/jpeg", "image/webp"].includes(imageFile.type)) {
+            alert("Diagramma uchun PNG, JPEG yoki WebP fayl tanlang.");
+            event.target.value = "";
+            return;
+        }
+        setPassages((previous) => {
+            const next = [...previous];
+            const priorPreview = next[activePassage]?.imagePreview;
+            if (priorPreview?.startsWith("blob:")) URL.revokeObjectURL(priorPreview);
+            next[activePassage] = {
+                ...next[activePassage],
+                imageFile,
+                imagePreview: URL.createObjectURL(imageFile),
+            };
+            return next;
+        });
+    };
+
     const buildPassagesForSave = () =>
         passages.map((p, i) => {
             if (i !== activePassage) return p;
@@ -680,7 +1076,28 @@ export default function CreateReadingTest() {
         });
 
     const handleSave = async () => {
-        const payloadPassages = buildPassagesForSave();
+        setSaveError("");
+        const allPassages = buildPassagesForSave();
+        if (!testName.trim()) {
+            setSaveError("Test name is required.");
+            return;
+        }
+        if (allPassages.length !== 3) {
+            setSaveError(
+                `The test has ${allPassages.length} passages; exactly 3 are required.`
+            );
+            return;
+        }
+        const payloadPassages = allPassages;
+        const validationWarnings = getReadingImportWarnings(payloadPassages);
+        if (validationWarnings.length > 0) {
+            setSaveError(
+                `The test is incomplete and was not saved:\n${validationWarnings
+                    .map((warning) => `• ${warning}`)
+                    .join("\n")}`
+            );
+            return;
+        }
         const unansweredCount = payloadPassages.reduce(
             (total, passage) =>
                 total +
@@ -691,24 +1108,50 @@ export default function CreateReadingTest() {
                 ).length,
             0
         );
-        if (
-            unansweredCount > 0 &&
-            !window.confirm(
-                `${unansweredCount} ta savolning javobi bo'sh. Baribir saqlansinmi?`
-            )
-        ) {
+        if (unansweredCount > 0) {
+            setSaveError(
+                `The test has ${unansweredCount} unanswered question(s). Add the answer key before saving.`
+            );
             return;
         }
 
-        setPassages(payloadPassages);
+        setPassages(allPassages);
 
-        await axios.post("/test/upload", {
-            name: testName,
-            passages: payloadPassages,
-            audience,
-        });
-
-        alert("Saved");
+        const hasPassageImages = payloadPassages.some((passage) => passage.imageFile);
+        try {
+            if (hasPassageImages) {
+                const formData = new FormData();
+                formData.append("name", testName);
+                formData.append("mode", "full");
+                formData.append("audience", audience);
+                formData.append(
+                    "passages",
+                    JSON.stringify(
+                        payloadPassages.map(({ imageFile, imagePreview, ...passage }) => passage)
+                    )
+                );
+                payloadPassages.forEach((passage, index) => {
+                    if (passage.imageFile) {
+                        formData.append(`imagePassage${index}`, passage.imageFile);
+                    }
+                });
+                await axios.post("/test/upload", formData);
+            } else {
+                await axios.post("/test/upload", {
+                    name: testName,
+                    passages: payloadPassages,
+                    audience,
+                });
+            }
+            alert("Saved");
+        } catch (error) {
+            setSaveError(
+                error.response?.data?.error ||
+                error.response?.data?.message ||
+                error.message ||
+                "The Reading test could not be saved."
+            );
+        }
     };
 
     const handleAnswersChange = (nextAnswers) => {
@@ -763,17 +1206,40 @@ export default function CreateReadingTest() {
             {/* PASSAGE TABS */}
             <div className="passage-tools">
                 <div className="passage-tabs">
-                    {passages.map((_, i) => (
-                        <button
-                            key={i}
-                            className={i === activePassage ? "active" : ""}
-                            onClick={() => {
-                                saveCurrentPassage();
-                                setActivePassage(i);
-                            }}
-                        >
-                            Passage {i + 1}
-                        </button>
+                    {passages.map((passage, i) => (
+                        <div className="passage-tab" key={i}>
+                            <button
+                                className={i === activePassage ? "active" : ""}
+                                onClick={() => {
+                                    saveCurrentPassage();
+                                    setActivePassage(i);
+                                }}
+                            >
+                                Passage {i + 1}
+                            </button>
+                            {passages.length > 3 && (
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        checked={passage.keepInTest !== false}
+                                        onChange={(event) =>
+                                            setPassages((previous) =>
+                                                previous.map((item, index) =>
+                                                    index === i
+                                                        ? {
+                                                            ...item,
+                                                            keepInTest: event.target.checked,
+                                                        }
+                                                        : item
+                                                )
+                                            )
+                                        }
+                                        aria-label={`Include Passage ${i + 1} in test`}
+                                    />
+                                    Keep
+                                </label>
+                            )}
+                        </div>
                     ))}
                 </div>
 
@@ -797,7 +1263,21 @@ export default function CreateReadingTest() {
                 module="reading"
                 onTextImport={addImportedQuestions}
                 onFileImport={handleAiFileImport}
+                onRetryReady={registerAiImportRetry}
             />
+            {pendingAiImport && (
+                <AiImportReview
+                    pendingImport={pendingAiImport}
+                    testName={testName}
+                    onConfirm={confirmAiImport}
+                    onCancel={() => setPendingAiImport(null)}
+                    onRetry={() => {
+                        setPendingAiImport(null);
+                        retryAiImportRef.current?.();
+                    }}
+                    onUpdate={updatePendingAiImport}
+                />
+            )}
 
             {/* TEST NAME */}
             <div className="test-name-container">
@@ -826,6 +1306,21 @@ export default function CreateReadingTest() {
             <div className="split-screen">
                 <div className="left">
                     <h3>Reading</h3>
+                    <label className="passage-image-upload">
+                        Diagram image
+                        <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handlePassageImageChange}
+                        />
+                    </label>
+                    {current.imagePreview ? (
+                        <img
+                            className="passage-image-preview"
+                            src={current.imagePreview}
+                            alt={`Passage ${activePassage + 1} diagram`}
+                        />
+                    ) : null}
 
                     <div
                         ref={editorRef}
@@ -897,6 +1392,9 @@ export default function CreateReadingTest() {
                     Preview
                 </button>
             </div>
+            {saveError ? (
+                <p className="ai-import-warning" role="alert">{saveError}</p>
+            ) : null}
 
             {/* PREVIEW */}
             {showPreview && (

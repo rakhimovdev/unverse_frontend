@@ -13,8 +13,18 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import axios from "../../Api/Axios";
 import TestCompletionScreen from "../../components/results/TestCompletionScreen";
 import ResolvingPrompt from "../../components/results/ResolvingPrompt";
+import HighlightPopover from "../../components/student-test/HighlightPopover";
+import StudentTestNavigation from "../../components/student-test/StudentTestNavigation";
+import TestSettings from "../../components/student-test/TestSettings";
+import useAutoSubmitAtZero from "../../components/student-test/useAutoSubmitAtZero";
 import { parseMcqOptions } from "../../utils/mcq";
 import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
+import {
+    formatWordLimit,
+    getDisabledMatchingOptions,
+    parseExtendedQuestionToken,
+    parseWordLimit,
+} from "../../utils/questionTokenSupport";
 import { createAttemptKey } from "../../utils/resultAttempt";
 
 import "./ReadingForm.css";
@@ -92,16 +102,6 @@ const parseOptions = (rawOptions, fallbackOptions) => {
         .filter(Boolean);
 };
 
-const parseOptionsStrict = (rawOptions) => {
-    const cleaned = normalizeOptionsString(rawOptions);
-    if (!cleaned) return [];
-
-    return cleaned
-        .split("|")
-        .map((opt) => opt.trim())
-        .filter(Boolean);
-};
-
 const parseCheckboxOptions = (rawOptions, fallbackOptions, fallbackMax = 2) => {
     const cleaned = normalizeOptionsString(rawOptions);
     if (!cleaned) {
@@ -155,6 +155,7 @@ const inputTypes = new Set([
     "input",
     "short",
     "shortanswer",
+    "note",
     "sentence",
     "sentencecompletion",
     "table",
@@ -167,12 +168,20 @@ const inputTypes = new Set([
     "summarycompletion",
 ]);
 
-const parseToken = (rawToken) => {
+const parseToken = (rawToken, precedingText = "") => {
     const [rawType, rawOptions] = rawToken.split(/:(.*)/s);
     const type = normalizeTokenType(rawType);
+    const extendedToken = parseExtendedQuestionToken(
+        rawToken,
+        DEFAULT_MC_OPTIONS
+    );
+    if (extendedToken) return extendedToken;
 
     if (inputTypes.has(type)) {
-        return { kind: "input" };
+        return {
+            kind: "input",
+            ...parseWordLimit(rawOptions, precedingText),
+        };
     }
 
     if (type === "select") {
@@ -197,22 +206,6 @@ const parseToken = (rawToken) => {
         type === "yesnonotgiven"
     ) {
         return { kind: "select", options: YNNG_OPTIONS };
-    }
-
-    if (
-        type === "matchingheadings" ||
-        type === "matching" ||
-        type === "match" ||
-        type === "headings" ||
-        type === "heading"
-    ) {
-        return {
-            kind: "select",
-            options: parseOptionsStrict(rawOptions).length
-                ? parseOptionsStrict(rawOptions)
-                : DEFAULT_MC_OPTIONS,
-            includeEmpty: true,
-        };
     }
 
     if (
@@ -256,7 +249,7 @@ const getQuestionDefs = (html) => {
 
     while ((match = regex.exec(html))) {
         const parsed = parseToken(match[1]);
-        if (!parsed) continue;
+        if (!parsed || parsed.countQuestion === false) continue;
 
         const isMulti = parsed.kind === "multi";
         const max = isMulti ? Math.max(1, Number(parsed.max) || 1) : 1;
@@ -418,21 +411,21 @@ const createRangeFromOffsets = (container, offsets) => {
     return range;
 };
 
-const unwrapHighlightSpan = (span) => {
-    const parent = span.parentNode;
+const unwrapHighlightSpan = (highlight) => {
+    const parent = highlight.parentNode;
     if (!parent) return;
 
-    while (span.firstChild) {
-        parent.insertBefore(span.firstChild, span);
+    while (highlight.firstChild) {
+        parent.insertBefore(highlight.firstChild, highlight);
     }
 
-    parent.removeChild(span);
+    parent.removeChild(highlight);
     parent.normalize();
 };
 
 const removeHighlightInRange = (container, range) => {
     const highlights = container.querySelectorAll(
-        ".highlight-yellow, .highlight-green, .highlight-blue"
+        "mark.highlight-yellow, mark.highlight-green, mark.highlight-pink, mark.highlight-note, span.highlight-yellow, span.highlight-green, span.highlight-pink"
     );
 
     highlights.forEach((span) => {
@@ -449,7 +442,7 @@ const removeHighlightInRange = (container, range) => {
 const removeAllHighlights = (container) => {
     if (!container) return;
     const highlights = container.querySelectorAll(
-        ".highlight-yellow, .highlight-green, .highlight-blue"
+        "mark.highlight-yellow, mark.highlight-green, mark.highlight-pink, mark.highlight-note, span.highlight-yellow, span.highlight-green, span.highlight-pink"
     );
     highlights.forEach((span) => unwrapHighlightSpan(span));
 };
@@ -471,7 +464,7 @@ const getTextNodesInRange = (container, range) => {
     return nodes;
 };
 
-const wrapRangeInClass = (container, range, className) => {
+const wrapRangeInClass = (container, range, className, note = "") => {
     const textNodes = getTextNodesInRange(container, range);
 
     textNodes.forEach((node) => {
@@ -491,10 +484,15 @@ const wrapRangeInClass = (container, range, className) => {
         const fragment = document.createDocumentFragment();
         if (before) fragment.appendChild(document.createTextNode(before));
         if (middle) {
-            const span = document.createElement("span");
-            span.className = className;
-            span.textContent = middle;
-            fragment.appendChild(span);
+            const mark = document.createElement("mark");
+            mark.className = className || "highlight-note";
+            mark.textContent = middle;
+            if (note) {
+                mark.dataset.note = "true";
+                mark.title = note;
+                mark.setAttribute("aria-label", `${middle}. Note: ${note}`);
+            }
+            fragment.appendChild(mark);
         }
         if (after) fragment.appendChild(document.createTextNode(after));
 
@@ -518,11 +516,16 @@ function ReadingForm() {
     const [loadError, setLoadError] = useState("");
     const [activePassage, setActivePassage] = useState(0);
     const [userAnswers, setUserAnswers] = useState([]);
+    const [reviewFlags, setReviewFlags] = useState([]);
     const [secondsLeft, setSecondsLeft] = useState(3600);
     const [isTimerPaused, setIsTimerPaused] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [fullscreenError, setFullscreenError] = useState("");
     const [panelWidth, setPanelWidth] = useState(50);
+    const [testHidden, setTestHidden] = useState(false);
+    const [fontSize, setFontSize] = useState("m");
+    const [background, setBackground] = useState("white");
+    const [mobilePane, setMobilePane] = useState("questions");
     const [activeQuestion, setActiveQuestion] = useState(0);
     const [navigationKey, setNavigationKey] = useState(0);
     const [hasChecked, setHasChecked] = useState(false);
@@ -553,6 +556,8 @@ function ReadingForm() {
     const pendingQuestionRef = useRef(null);
     const selectionOffsetsRef = useRef(null);
     const selectionTargetRef = useRef(null);
+    const passageScrollPositionsRef = useRef(new Map());
+    const previousPassageRef = useRef(0);
 
     /* ================= LOAD TEST ================= */
 
@@ -564,6 +569,8 @@ function ReadingForm() {
             })
             .then((res) => {
                 const data = res.data;
+                passageScrollPositionsRef.current.clear();
+                previousPassageRef.current = 0;
                 setTest(data);
                 setReadingHtml(data.passages.map((p) => p.readingText || ""));
                 setQuestionHighlights(data.passages.map(() => []));
@@ -572,9 +579,33 @@ function ReadingForm() {
                     const defs = getQuestionDefs(p.testText || "");
                     return Array(defs.length).fill("");
                 });
-
-                setUserAnswers(answers);
-                setSecondsLeft(3600);
+                let draft = null;
+                if (mode === "solving") {
+                    try {
+                        draft = JSON.parse(localStorage.getItem(`ielts-reading-draft:${testId}`) || "null");
+                    } catch (error) {
+                        console.warn("Reading draft could not be restored.", error);
+                    }
+                }
+                setUserAnswers(
+                    answers.map((emptyAnswers, index) =>
+                        Array.isArray(draft?.answers?.[index])
+                            ? emptyAnswers.map((_, questionIndex) => draft.answers[index][questionIndex] || "")
+                            : emptyAnswers
+                    )
+                );
+                setReviewFlags(
+                    answers.map((emptyAnswers, index) =>
+                        emptyAnswers.map((_, questionIndex) =>
+                            Boolean(draft?.reviewFlags?.[index]?.[questionIndex])
+                        )
+                    )
+                );
+                if (Array.isArray(draft?.readingHtml)) setReadingHtml(data.passages.map((p, index) => draft.readingHtml[index] || p.readingText || ""));
+                if (Array.isArray(draft?.questionHighlights)) setQuestionHighlights(data.passages.map((_, index) => draft.questionHighlights[index] || []));
+                setFontSize(["s", "m", "l"].includes(draft?.fontSize) ? draft.fontSize : "m");
+                setBackground(["white", "yellow", "dark"].includes(draft?.background) ? draft.background : "white");
+                setSecondsLeft(Number.isInteger(draft?.secondsLeft) && draft.secondsLeft > 0 ? draft.secondsLeft : 3600);
                 setIsTimerPaused(false);
                 setActiveQuestion(0);
                 setHasChecked(false);
@@ -592,6 +623,22 @@ function ReadingForm() {
                 );
             });
     }, [testId, token, mode]);
+
+    useEffect(() => {
+        if (!test || mode !== "solving" || !userAnswers.length) return;
+        localStorage.setItem(
+            `ielts-reading-draft:${testId}`,
+            JSON.stringify({
+                answers: userAnswers,
+                reviewFlags,
+                secondsLeft,
+                readingHtml,
+                questionHighlights,
+                fontSize,
+                background,
+            })
+        );
+    }, [test, testId, mode, userAnswers, reviewFlags, secondsLeft, readingHtml, questionHighlights, fontSize, background]);
 
     useEffect(() => {
         setHighlightMenu((prev) =>
@@ -696,6 +743,7 @@ function ReadingForm() {
     const handleChange = useCallback((value, index) => {
         setUserAnswers((prev) => {
             const copy = [...prev];
+            copy[activePassage] = [...(copy[activePassage] || [])];
             copy[activePassage][index] = value;
             return copy;
         });
@@ -783,6 +831,15 @@ function ReadingForm() {
             ).length,
         [userAnswers]
     );
+
+    const toggleReviewFlag = (passageIndex, questionIndex) => {
+        setReviewFlags((previous) => {
+            const next = previous.map((flags) => [...flags]);
+            if (!next[passageIndex]) next[passageIndex] = [];
+            next[passageIndex][questionIndex] = !next[passageIndex][questionIndex];
+            return next;
+        });
+    };
 
     const toggleFullscreen = async () => {
         const wrapper = testWrapperRef.current;
@@ -1029,6 +1086,12 @@ function ReadingForm() {
         }
     };
 
+    useAutoSubmitAtZero(
+        secondsLeft,
+        mode !== "resolving" && !hasChecked && !savingScore,
+        handleSubmit
+    );
+
     useEffect(() => {
         const content = readingContentRef.current;
         if (!content) return;
@@ -1049,6 +1112,23 @@ function ReadingForm() {
     }, [test, readingHtml, activePassage]);
 
     useEffect(() => {
+        const previousPassage = previousPassageRef.current;
+        if (previousPassage === activePassage) return;
+
+        const readingWrap = readingWrapRef.current;
+        const questionWrap = questionWrapRef.current;
+        passageScrollPositionsRef.current.set(previousPassage, {
+            reading: readingWrap?.scrollTop || 0,
+            questions: questionWrap?.scrollTop || 0,
+        });
+        const savedPosition =
+            passageScrollPositionsRef.current.get(activePassage);
+        if (readingWrap) readingWrap.scrollTop = savedPosition?.reading || 0;
+        if (questionWrap) questionWrap.scrollTop = savedPosition?.questions || 0;
+        previousPassageRef.current = activePassage;
+    }, [activePassage]);
+
+    useEffect(() => {
         const content = questionContentRef.current;
         if (!content) return;
 
@@ -1058,7 +1138,7 @@ function ReadingForm() {
         highlights.forEach((item) => {
             const range = createRangeFromOffsets(content, item);
             if (range) {
-                wrapRangeInClass(content, range, item.className);
+                wrapRangeInClass(content, range, item.className, item.note);
             }
         });
     }, [questionHighlights, activePassage, userAnswers]);
@@ -1073,6 +1153,8 @@ function ReadingForm() {
             parseToken,
             rootKey: `reading-${activePassage}`,
             renderToken: ({ parsed, currentIndex, key }) => {
+                const questionNumber =
+                    (questionOffsets[activePassage] || 0) + currentIndex + 1;
                 const decorateQuestion = (content) => {
                     const status = getQuestionStatus(activePassage, currentIndex);
                     const correctValue = getCorrectValue(activePassage, currentIndex);
@@ -1084,6 +1166,7 @@ function ReadingForm() {
                             } ${activeQuestion === currentIndex ? "is-current" : ""}`}
                             data-question-index={currentIndex}
                             data-status={status || undefined}
+                            aria-label={`Question ${questionNumber}`}
                         >
                             {content}
                             {hasChecked && status !== "correct" && correctValue ? (
@@ -1097,11 +1180,19 @@ function ReadingForm() {
 
                 if (parsed.kind === "input") {
                     return decorateQuestion(
-                        <input
-                            value={userAnswers[activePassage]?.[currentIndex] || ""}
-                            disabled={hasChecked}
-                            onChange={(e) => handleChange(e.target.value, currentIndex)}
-                        />
+                        <span className="question-completion-gap">
+                            {formatWordLimit(parsed) ? (
+                                <small className="question-word-limit">
+                                    {formatWordLimit(parsed)}
+                                </small>
+                            ) : null}
+                            <input
+                                aria-label={`Answer for question ${questionNumber}`}
+                                value={userAnswers[activePassage]?.[currentIndex] || ""}
+                                disabled={hasChecked}
+                                onChange={(e) => handleChange(e.target.value, currentIndex)}
+                            />
+                        </span>
                     );
                 }
 
@@ -1121,6 +1212,7 @@ function ReadingForm() {
                                     <label key={`multi-${currentIndex}-${optIndex}`}>
                                         <input
                                             type="checkbox"
+                                            aria-label={`Question ${questionNumber}, option ${opt}`}
                                             checked={checked}
                                             disabled={hasChecked}
                                             onChange={() =>
@@ -1145,8 +1237,18 @@ function ReadingForm() {
                 }
 
                 if (parsed.kind === "select") {
+                    const disabledOptions = parsed.reusable === false
+                        ? getDisabledMatchingOptions({
+                            html: passage.testText,
+                            parseToken,
+                            answers: userAnswers[activePassage],
+                            currentIndex,
+                            matchingGroupKey: parsed.matchingGroupKey,
+                        })
+                        : [];
                     return decorateQuestion(
                         <select
+                            aria-label={`Answer for question ${questionNumber}`}
                             value={userAnswers[activePassage]?.[currentIndex] || ""}
                             disabled={hasChecked}
                             onChange={(e) => handleChange(e.target.value, currentIndex)}
@@ -1157,11 +1259,30 @@ function ReadingForm() {
                                 <option value="" disabled hidden></option>
                             )}
                             {parsed.options.map((opt, optIndex) => (
-                                <option key={`select-${currentIndex}-${optIndex}`} value={opt}>
+                                <option
+                                    key={`select-${currentIndex}-${optIndex}`}
+                                    value={opt}
+                                    disabled={disabledOptions.some(
+                                        (used) => used.toLowerCase() === opt.toLowerCase()
+                                    )}
+                                >
                                     {opt}
                                 </option>
                             ))}
                         </select>
+                    );
+                }
+
+                if (parsed.kind === "example") {
+                    return (
+                        <span key={key} className="matching-example">
+                            Example
+                            <select value={parsed.exampleValue} disabled>
+                                {parsed.options.map((option) => (
+                                    <option key={option} value={option}>{option}</option>
+                                ))}
+                            </select>
+                        </span>
                     );
                 }
 
@@ -1177,6 +1298,7 @@ function ReadingForm() {
                                         <input
                                             type="radio"
                                             name={`radio-${activePassage}-${currentIndex}`}
+                                            aria-label={`Question ${questionNumber}, option ${opt}`}
                                             value={opt}
                                             disabled={hasChecked}
                                             checked={
@@ -1200,6 +1322,7 @@ function ReadingForm() {
                                         <input
                                             type="radio"
                                             name={`radio-${activePassage}-${currentIndex}`}
+                                            aria-label={`Question ${questionNumber}, option ${opt}`}
                                             value={opt}
                                             disabled={hasChecked}
                                             checked={
@@ -1224,6 +1347,7 @@ function ReadingForm() {
         passage?.testText,
         activePassage,
         activeQuestion,
+        questionOffsets,
         userAnswers,
         hasChecked,
         handleChange,
@@ -1373,7 +1497,7 @@ function ReadingForm() {
         });
     };
 
-    const applyQuestionHighlight = (className) => {
+    const applyQuestionHighlight = (className, note = "") => {
         const offsets = selectionOffsetsRef.current;
         if (!offsets) return;
 
@@ -1389,6 +1513,7 @@ function ReadingForm() {
                     start: offsets.start,
                     end: offsets.end,
                     className,
+                    note,
                 });
             }
 
@@ -1397,7 +1522,7 @@ function ReadingForm() {
         });
     };
 
-    const applyHighlight = (className) => {
+    const applyHighlight = (className, note = "") => {
         const target = selectionTargetRef.current;
         const offsets = selectionOffsetsRef.current;
         if (!target || !offsets) return;
@@ -1414,7 +1539,7 @@ function ReadingForm() {
             if (className) {
                 const refreshedRange = createRangeFromOffsets(content, offsets);
                 if (refreshedRange) {
-                    wrapRangeInClass(content, refreshedRange, className);
+                    wrapRangeInClass(content, refreshedRange, className, note);
                 }
             }
 
@@ -1422,7 +1547,7 @@ function ReadingForm() {
         }
 
         if (target === "questions") {
-            applyQuestionHighlight(className);
+            applyQuestionHighlight(className, note);
         }
 
         hideHighlightMenu();
@@ -1434,53 +1559,27 @@ function ReadingForm() {
     };
 
     const renderHighlightToolbar = () => (
-        <div
-            className="highlight-toolbar"
-            style={{
-                top: highlightMenu.top,
-                left: highlightMenu.left,
+        <HighlightPopover
+            top={highlightMenu.top}
+            left={highlightMenu.left}
+            onHighlight={(className) => applyHighlight(className)}
+            onAddNote={() => {
+                const note = window.prompt("Add a note for this selection:");
+                if (note?.trim()) applyHighlight("highlight-note", note.trim());
             }}
+            onClear={() => applyHighlight("")}
             onMouseDown={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
             }}
-        >
-            <button
-                className="highlight-btn highlight-yellow-btn"
-                onClick={() => applyHighlight("highlight-yellow")}
-                type="button"
-            >
-                Yellow
-            </button>
-            <button
-                className="highlight-btn highlight-green-btn"
-                onClick={() => applyHighlight("highlight-green")}
-                type="button"
-            >
-                Green
-            </button>
-            <button
-                className="highlight-btn highlight-blue-btn"
-                onClick={() => applyHighlight("highlight-blue")}
-                type="button"
-            >
-                Blue
-            </button>
-            <button
-                className="highlight-btn highlight-remove-btn"
-                onClick={() => applyHighlight("")}
-                type="button"
-            >
-                Remove
-            </button>
-        </div>
+        />
     );
 
     /* ================= UI ================= */
 
     return (
         <div
-            className="readingform-blue"
+            className={`readingform-blue test-font-${fontSize} test-background-${background}${testHidden ? " is-hidden" : ""}`}
             ref={testWrapperRef}
             style={{ "--reading-pane-width": `${panelWidth}%` }}
         >
@@ -1524,6 +1623,20 @@ function ReadingForm() {
                             </button>
                         </>
                     ) : null}
+                    <TestSettings
+                        fontSize={fontSize}
+                        setFontSize={setFontSize}
+                        background={background}
+                        setBackground={setBackground}
+                    />
+                    <button
+                        type="button"
+                        className="test-icon-button"
+                        onClick={() => setTestHidden((hidden) => !hidden)}
+                        aria-label={testHidden ? "Resume test" : "Hide test"}
+                    >
+                        {testHidden ? "▶" : "Hide"}
+                    </button>
                     <button
                         type="button"
                         className="test-icon-button"
@@ -1554,9 +1667,26 @@ function ReadingForm() {
                 </span>
             </div>
 
+            <div className="reading-mobile-toggle" role="group" aria-label="Choose test pane">
+                <button
+                    type="button"
+                    aria-pressed={mobilePane === "passage"}
+                    onClick={() => setMobilePane("passage")}
+                >
+                    Passage
+                </button>
+                <button
+                    type="button"
+                    aria-pressed={mobilePane === "questions"}
+                    onClick={() => setMobilePane("questions")}
+                >
+                    Questions
+                </button>
+            </div>
+
             <div className="container-blue">
                 <div
-                    className="reading-half"
+                    className={`reading-half${mobilePane === "passage" ? " is-mobile-active" : ""}`}
                     ref={readingWrapRef}
                     onMouseUp={handleSelection}
                     onKeyUp={handleSelection}
@@ -1565,6 +1695,13 @@ function ReadingForm() {
                     {highlightMenu.visible && highlightMenu.target === "reading"
                         ? renderHighlightToolbar()
                         : null}
+                    {(passage?.imageUrl || passage?.imagePath) ? (
+                        <img
+                            className="reading-diagram-image"
+                            src={passage.imageUrl || passage.imagePath}
+                            alt={`Passage ${activePassage + 1} diagram`}
+                        />
+                    ) : null}
                     <div
                         className="reading-content"
                         ref={readingContentRef}
@@ -1588,7 +1725,7 @@ function ReadingForm() {
                 />
 
                 <section
-                    className="test-half"
+                    className={`test-half${mobilePane === "questions" ? " is-mobile-active" : ""}`}
                     aria-label="Reading questions"
                     onFocusCapture={(event) => {
                         const anchor = event.target.closest("[data-question-index]");
@@ -1645,60 +1782,25 @@ function ReadingForm() {
             </div>
 
             <nav className="reading-bottom-bar" aria-label="Reading test navigation">
-                <div className="reading-part-navigation">
-                    {test.passages.map((item, passageIndex) => {
-                        const total = questionCounts[passageIndex] || 0;
-                        if (passageIndex === activePassage) {
-                            return (
-                                <div className="reading-part-navigation__active" key={item._id || passageIndex}>
-                                    <strong>Part {passageIndex + 1}</strong>
-                                    <div className="reading-question-numbers">
-                                        {Array.from({ length: total }, (_, questionIndex) => {
-                                            const status = getQuestionStatus(passageIndex, questionIndex);
-                                            const answered = Boolean(
-                                                String(userAnswers[passageIndex]?.[questionIndex] || "").trim()
-                                            );
-                                            const globalNumber =
-                                                (questionOffsets[passageIndex] || 0) + questionIndex + 1;
-                                            return (
-                                                <button
-                                                    type="button"
-                                                    key={questionIndex}
-                                                    className={[
-                                                        "reading-question-number",
-                                                        answered && !status ? "is-answered" : "",
-                                                        activeQuestion === questionIndex ? "is-current" : "",
-                                                        status ? `is-${status}` : "",
-                                                    ].filter(Boolean).join(" ")}
-                                                    aria-label={`Question ${globalNumber}${status ? `, ${status}` : answered ? ", answered" : ", unanswered"}`}
-                                                    aria-current={activeQuestion === questionIndex ? "step" : undefined}
-                                                    onClick={() => navigateToQuestion(passageIndex, questionIndex)}
-                                                >
-                                                    {globalNumber}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            );
-                        }
-
-                        return (
-                            <button
-                                type="button"
-                                className="reading-part-summary"
-                                key={item._id || passageIndex}
-                                onClick={() => {
-                                    setActivePassage(passageIndex);
-                                    setActiveQuestion(0);
-                                }}
-                            >
-                                <strong>Part {passageIndex + 1}</strong>
-                                <span>{getAnsweredCount(passageIndex)} of {total}</span>
-                            </button>
-                        );
-                    })}
-                </div>
+                <StudentTestNavigation
+                    moduleName="Reading"
+                    parts={test.passages.map((item, passageIndex) => ({
+                        count: questionCounts[passageIndex] || 0,
+                        answered: getAnsweredCount(passageIndex),
+                        answers: userAnswers[passageIndex] || [],
+                        startNumber: (questionOffsets[passageIndex] || 0) + 1,
+                    }))}
+                    activePart={activePassage}
+                    activeQuestion={activeQuestion}
+                    reviewFlags={reviewFlags}
+                    onSelectPart={(passageIndex) => {
+                        setActivePassage(passageIndex);
+                        setActiveQuestion(0);
+                    }}
+                    onSelectQuestion={navigateToQuestion}
+                    onToggleReview={toggleReviewFlag}
+                    onMoveQuestion={moveQuestion}
+                />
 
                 <div className="reading-bottom-actions">
                     {scoreSaveError ? (
@@ -1743,6 +1845,20 @@ function ReadingForm() {
                     ) : null}
                 </div>
             </nav>
+
+            {testHidden ? (
+                <div className="reading-hidden-overlay" role="dialog" aria-modal="false" aria-label="Test hidden">
+                    <p>Test content is hidden.</p>
+                    <button
+                        type="button"
+                        className="submit-btn"
+                        onClick={() => setTestHidden(false)}
+                        autoFocus
+                    >
+                        Resume test
+                    </button>
+                </div>
+            ) : null}
 
             {completedResult && isResultModalOpen ? (
                 <TestCompletionScreen

@@ -55,9 +55,11 @@
   --u-highlight-yellow: #ffdf40;
   --u-highlight-green: #7ff28b;
   --u-highlight-blue: #79d8ff;
+  --u-highlight-pink: #ffd2e1;
   --u-highlight-yellow-text: #3b2c00;
   --u-highlight-green-text: #123b1c;
   --u-highlight-blue-text: #073b56;
+  --u-highlight-pink-text: #4a1f30;
   --u-primary-rgb: 22, 78, 168;
   --u-primary-dark-rgb: 16, 59, 131;
   --u-accent-rgb: 8, 118, 154;
@@ -145,9 +147,11 @@ html[data-theme="dark"] {
   --u-highlight-yellow: #ffda3d;
   --u-highlight-green: #77f28a;
   --u-highlight-blue: #70d5ff;
+  --u-highlight-pink: #8c3d60;
   --u-highlight-yellow-text: #3b2c00;
   --u-highlight-green-text: #123b1c;
   --u-highlight-blue-text: #073b56;
+  --u-highlight-pink-text: #fff0f5;
   --u-primary-rgb: 141, 183, 255;
   --u-primary-dark-rgb: 49, 95, 155;
   --u-accent-rgb: 117, 201, 231;

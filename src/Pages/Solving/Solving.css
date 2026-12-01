@@ -64,6 +64,19 @@
     flex-wrap: wrap;
 }
 
+.passage-tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.passage-tab label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+}
+
 .passage-tabs button {
     padding: 8px 14px;
     border: none;
@@ -153,6 +166,33 @@
 .reading-editor div,
 .question-editor div {
     margin-bottom: 10px;
+}
+
+.passage-image-upload {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0;
+    color: var(--u-muted);
+    font-size: 13px;
+}
+
+.passage-image-preview {
+    display: block;
+    max-width: 100%;
+    max-height: 220px;
+    margin-bottom: 10px;
+    object-fit: contain;
+    border: 1px solid var(--u-border);
+    border-radius: 8px;
+}
+
+.reading-half .reading-diagram-image {
+    display: block;
+    max-width: 100%;
+    max-height: 420px;
+    margin: 0 auto 16px;
+    object-fit: contain;
 }
 
 /* ================= TEXT FORMATTING ================= */
@@ -374,4 +414,218 @@
     padding: 4px 8px;
     cursor: pointer;
     font-weight: bold;
+}
+
+.ai-review-overlay {
+    position: fixed;
+    z-index: 10000;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgba(15, 23, 42, 0.62);
+}
+
+.ai-review-dialog {
+    width: min(1120px, 100%);
+    max-height: min(92vh, 1000px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    color: var(--u-ink);
+    background: var(--u-bg);
+    border: 1px solid var(--u-border);
+    border-radius: 16px;
+    box-shadow: var(--u-shadow-strong);
+}
+
+.ai-review-dialog__header,
+.ai-review-dialog__actions {
+    padding: 18px 22px;
+    background: var(--u-surface);
+}
+
+.ai-review-dialog__header h2,
+.ai-review-passage h3 {
+    margin: 0;
+}
+
+.ai-review-dialog__eyebrow {
+    margin: 0 0 4px;
+    color: var(--u-muted);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+}
+
+.ai-review-dialog__header p:last-child {
+    margin: 8px 0 0;
+    color: var(--u-muted);
+}
+
+.ai-review-dialog__warnings {
+    max-height: 150px;
+    overflow: auto;
+    padding: 12px 22px;
+    color: #854d0e;
+    background: #fffbeb;
+    border-block: 1px solid #fcd34d;
+}
+
+.ai-review-dialog__warnings ul {
+    margin: 6px 0 0;
+    padding-left: 22px;
+}
+
+.ai-review-passages {
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    overflow: auto;
+    padding: 16px;
+}
+
+.ai-review-passage {
+    min-width: 0;
+    padding: 14px;
+    overflow-wrap: anywhere;
+    background: var(--u-surface);
+    border: 1px solid var(--u-border);
+    border-radius: 12px;
+}
+
+.ai-review-passage--missing {
+    color: var(--u-danger);
+    border-style: dashed;
+}
+
+.ai-review-passage__header ul {
+    margin: 8px 0 12px;
+    padding-left: 18px;
+    color: var(--u-muted);
+    font-size: 12px;
+}
+
+.ai-review-passage__reading,
+.ai-review-passage__questions {
+    max-height: 340px;
+    overflow: auto;
+    padding: 12px;
+    background: var(--u-card-bg);
+    border: 1px solid var(--u-border);
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 1.65;
+}
+
+.ai-review-passage__questions {
+    margin-top: 10px;
+}
+
+.ai-review-passage__editor-label,
+.ai-review-passage__answers {
+    display: grid;
+    gap: 6px;
+    margin-top: 10px;
+    color: var(--u-muted);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.ai-review-passage__editor-label textarea {
+    min-height: 110px;
+    resize: vertical;
+    padding: 8px;
+    color: var(--u-control-text);
+    background: var(--u-control-bg);
+    border: 1px solid var(--u-border);
+    border-radius: 8px;
+    font: inherit;
+}
+
+.ai-review-passage__answers label {
+    display: grid;
+    grid-template-columns: 70px 1fr;
+    align-items: center;
+    gap: 6px;
+}
+
+.ai-review-passage__answers input {
+    width: 100%;
+    padding: 6px 8px;
+    color: var(--u-control-text);
+    background: var(--u-control-bg);
+    border: 1px solid var(--u-border);
+    border-radius: 6px;
+}
+
+.ai-review-passage__reading table,
+.ai-review-passage__questions table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.ai-review-passage__reading th,
+.ai-review-passage__reading td,
+.ai-review-passage__questions th,
+.ai-review-passage__questions td {
+    padding: 5px;
+    border: 1px solid var(--u-border);
+}
+
+.ai-review-question-token {
+    display: inline-block;
+    margin: 2px 3px;
+    padding: 1px 6px;
+    color: var(--u-primary);
+    background: var(--u-tint);
+    border: 1px dashed var(--u-primary);
+    border-radius: 4px;
+    font-size: 11px;
+}
+
+.ai-review-dialog__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    border-top: 1px solid var(--u-border);
+}
+
+.ai-review-dialog__actions button {
+    padding: 10px 14px;
+    color: var(--u-ink);
+    background: var(--u-control-bg);
+    border: 1px solid var(--u-border);
+    border-radius: 8px;
+    cursor: pointer;
+    font-weight: 700;
+}
+
+.ai-review-dialog__actions .ai-review-dialog__confirm {
+    color: var(--u-on-primary);
+    background: var(--u-action-bg);
+    border-color: var(--u-action-bg);
+}
+
+@media (max-width: 850px) {
+    .ai-review-passages {
+        grid-template-columns: 1fr;
+    }
+
+    .ai-review-passage__reading,
+    .ai-review-passage__questions {
+        max-height: 280px;
+    }
+}
+
+@media (max-width: 540px) {
+    .ai-review-overlay {
+        padding: 8px;
+    }
+
+    .ai-review-dialog__actions {
+        flex-direction: column-reverse;
+    }
 }

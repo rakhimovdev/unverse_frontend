@@ -1,0 +1,28 @@
+.question-completion-gap {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    vertical-align: middle;
+}
+
+.reading-question-anchor > span.question-completion-gap {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+}
+
+.question-word-limit {
+    margin-bottom: 3px;
+    color: var(--u-muted, currentColor);
+    font-size: 0.72em;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.matching-example {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--u-muted, currentColor);
+}

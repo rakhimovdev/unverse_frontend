@@ -1,8 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
 import axios from "../../Api/Axios";
 import { buildQuestionHtml, parseMcqOptions } from "../../utils/mcq";
-import { jsonToParts } from "../../utils/importedTest";
+import {
+    getListeningImportWarnings,
+    jsonToParts,
+} from "../../utils/importedTest";
 import ImportTools from "../../components/ImportTools/ImportTools";
+import {
+    formatWordLimit,
+    getDisabledMatchingOptions,
+    parseExtendedQuestionToken,
+    parseWordLimit,
+} from "../../utils/questionTokenSupport";
+import "../../utils/questionMarkup.css";
 import "./Listening.css";
 
 const MARKER_REGEX = /\[\[([^\]]+)\]\]/g;
@@ -41,16 +51,6 @@ const parseOptions = (rawOptions, fallbackOptions) => {
     ) {
         return YNNG_OPTIONS;
     }
-
-    return cleaned
-        .split("|")
-        .map((opt) => opt.trim())
-        .filter(Boolean);
-};
-
-const parseOptionsStrict = (rawOptions) => {
-    const cleaned = normalizeOptionsString(rawOptions);
-    if (!cleaned) return [];
 
     return cleaned
         .split("|")
@@ -114,6 +114,7 @@ const inputTypes = new Set([
     "input",
     "short",
     "shortanswer",
+    "note",
     "sentence",
     "sentencecompletion",
     "table",
@@ -128,9 +129,14 @@ const inputTypes = new Set([
 
 const textareaTypes = new Set(["textarea", "long", "longanswer", "paragraph"]);
 
-const parseToken = (rawToken) => {
+const parseToken = (rawToken, precedingText = "") => {
     const [rawType, rawOptions] = rawToken.split(/:(.*)/s);
     const type = normalizeTokenType(rawType);
+    const extendedToken = parseExtendedQuestionToken(
+        rawToken,
+        DEFAULT_MC_OPTIONS
+    );
+    if (extendedToken) return extendedToken;
 
     if (textareaTypes.has(type)) {
         return {
@@ -143,6 +149,7 @@ const parseToken = (rawToken) => {
         return {
             kind: "input",
             width: parseSingleDimension(rawOptions, "ch"),
+            ...parseWordLimit(rawOptions, precedingText),
         };
     }
 
@@ -197,22 +204,6 @@ const parseToken = (rawToken) => {
     }
 
     if (
-        type === "matchingheadings" ||
-        type === "matching" ||
-        type === "match" ||
-        type === "headings" ||
-        type === "heading"
-    ) {
-        return {
-            kind: "select",
-            options: parseOptionsStrict(rawOptions).length
-                ? parseOptionsStrict(rawOptions)
-                : DEFAULT_MC_OPTIONS,
-            includeEmpty: true,
-        };
-    }
-
-    if (
         type === "mcq"
     ) {
         return { kind: "radio", ...parseMcqOptions(rawOptions) };
@@ -239,8 +230,11 @@ const getQuestionDefs = (html) => {
     let match;
 
     while ((match = regex.exec(html))) {
-        const parsed = parseToken(match[1]);
-        if (!parsed) continue;
+        const parsed = parseToken(
+            match[1],
+            html.slice(0, match.index)
+        );
+        if (!parsed || parsed.countQuestion === false) continue;
 
         defs.push({
             type:
@@ -263,12 +257,38 @@ const TOKEN_BUTTONS = [
     { key: "checkbox2", label: "Checkbox (2)", token: "[[checkbox:2]]" },
     { key: "checkbox3", label: "Checkbox (3)", token: "[[checkbox:3]]" },
     { key: "matching", label: "Matching headings", token: "[[matching-headings]]" },
+    {
+        key: "matching-example",
+        label: "Matching example",
+        token: "[[matching-example:i|ii|iii:example=i]]",
+    },
+    {
+        key: "matching-information",
+        label: "Matching information",
+        token: "[[matching-information:A|B|C|D|E:reusable]]",
+    },
+    {
+        key: "matching-features",
+        label: "Matching features",
+        token: "[[matching-features:A|B|C|D|E:reusable]]",
+    },
+    {
+        key: "matching-endings",
+        label: "Matching sentence endings",
+        token: "[[matching-sentence-endings:A|B|C|D:once]]",
+    },
     { key: "tfng", label: "T/F/NG", token: "[[tfng]]" },
     { key: "ynng", label: "Y/N/NG", token: "[[ynng]]" },
     { key: "short", label: "Short answer", token: "[[short]]" },
+    { key: "note", label: "Note completion (2 words)", token: "[[note:words=2]]" },
     { key: "sentence", label: "Sentence completion", token: "[[sentence]]" },
     { key: "table", label: "Table completion", token: "[[table]]" },
     { key: "diagram", label: "Diagram label", token: "[[diagram-label]]" },
+    {
+        key: "diagram-select",
+        label: "Diagram label (select)",
+        token: "[[diagram-label:A|B|C|D|E]]",
+    },
     { key: "flow", label: "Flow-chart completion", token: "[[flow-chart]]" },
     { key: "summary", label: "Summary completion", token: "[[summary]]" },
     { key: "select", label: "Select (A|B|C)", token: "[[select: A|B|C]]" },
@@ -381,17 +401,23 @@ function Preview({ html, answers, onAnswersChange }) {
     const renderTokenInput = (parsed, index) => {
         if (parsed.kind === "input") {
             return (
-                <input
-                    key={`input-${index}`}
-                    type="text"
-                    style={parsed.width ? { width: parsed.width } : undefined}
-                    value={answers[index] || ""}
-                    onChange={(e) => {
-                        const copy = [...answers];
-                        copy[index] = e.target.value;
-                        onAnswersChange(copy);
-                    }}
-                />
+                <span key={`input-${index}`} className="question-completion-gap">
+                    {formatWordLimit(parsed) ? (
+                        <small className="question-word-limit">
+                            {formatWordLimit(parsed)}
+                        </small>
+                    ) : null}
+                    <input
+                        type="text"
+                        style={parsed.width ? { width: parsed.width } : undefined}
+                        value={answers[index] || ""}
+                        onChange={(e) => {
+                            const copy = [...answers];
+                            copy[index] = e.target.value;
+                            onAnswersChange(copy);
+                        }}
+                    />
+                </span>
             );
         }
 
@@ -443,6 +469,15 @@ function Preview({ html, answers, onAnswersChange }) {
         }
 
         if (parsed.kind === "select") {
+            const disabledOptions = parsed.reusable === false
+                ? getDisabledMatchingOptions({
+                    html,
+                    parseToken,
+                    answers,
+                    currentIndex: index,
+                    matchingGroupKey: parsed.matchingGroupKey,
+                })
+                : [];
             return (
                 <select
                     key={`select-${index}`}
@@ -455,11 +490,30 @@ function Preview({ html, answers, onAnswersChange }) {
                 >
                     {parsed.includeEmpty !== false && <option value=""></option>}
                     {parsed.options.map((opt, optIndex) => (
-                        <option key={`select-${index}-${optIndex}`} value={opt}>
+                        <option
+                            key={`select-${index}-${optIndex}`}
+                            value={opt}
+                            disabled={disabledOptions.some(
+                                (used) => used.toLowerCase() === opt.toLowerCase()
+                            )}
+                        >
                             {opt}
                         </option>
                     ))}
                 </select>
+            );
+        }
+
+        if (parsed.kind === "example") {
+            return (
+                <span key={`example-${index}`} className="matching-example">
+                    Example
+                    <select value={parsed.exampleValue} disabled>
+                        {parsed.options.map((option) => (
+                            <option key={option} value={option}>{option}</option>
+                        ))}
+                    </select>
+                </span>
             );
         }
 
@@ -544,13 +598,16 @@ function Preview({ html, answers, onAnswersChange }) {
                         parts.push(text.slice(lastIndex, match.index));
                     }
 
-                    const parsed = parseToken(match[1]);
+                    const parsed = parseToken(
+                        match[1],
+                        text.slice(0, match.index)
+                    );
                     if (!parsed) {
                         parts.push(match[0]);
                     } else {
                         const currentIndex = questionIndex;
                         parts.push(renderTokenInput(parsed, currentIndex));
-                        questionIndex++;
+                        if (parsed.countQuestion !== false) questionIndex++;
                     }
 
                     lastIndex = match.index + match[0].length;
@@ -732,20 +789,28 @@ function ListeningTest() {
             throw new Error("AI javobida Listening part topilmadi.");
         }
 
-        const importCount = Math.min(importedParts.length, 4, parts.length);
-        const warnings = [
+        const backendWarnings = [
             ...(Array.isArray(json?.warnings) ? json.warnings : []),
             ...(Array.isArray(passedWarnings) ? passedWarnings : []),
+        ].filter(
+            (warning) => typeof warning === "string" && warning.trim()
+        );
+        const warnings = [
+            ...backendWarnings,
+            ...(importedParts.warnings || []),
         ];
         if (importedParts.length !== parts.length) {
             warnings.push(
                 importedParts.length > 4
-                    ? `AI ${importedParts.length} ta Part topdi, faqat dastlabki 4 tasi olindi.`
+                    ? `AI ${importedParts.length} ta Part qaytardi`
                     : `AI ${importedParts.length} ta Part topdi; qolgan partlar o'zgarishsiz qoldi.`
             );
         }
 
-        const nextParts = [...parts];
+        const nextParts = Array.from(
+            { length: Math.max(parts.length, importedParts.length) },
+            (_, index) => parts[index] || createEmptyPart()
+        );
         if (questionEditorRef.current && nextParts[activePart]) {
             const currentHtml = questionEditorRef.current.innerHTML;
             nextParts[activePart] = {
@@ -758,11 +823,12 @@ function ListeningTest() {
             };
         }
 
-        for (let index = 0; index < importCount; index += 1) {
+        for (let index = 0; index < importedParts.length; index += 1) {
             const importedPart = importedParts[index];
             const current = nextParts[index];
             nextParts[index] = {
                 ...current,
+                keepInTest: true,
                 questionHtml: importedPart.questionHtml,
                 questions: syncQuestions(
                     importedPart.questionHtml,
@@ -774,6 +840,7 @@ function ListeningTest() {
             };
         }
 
+        warnings.push(...getListeningImportWarnings(nextParts));
         setAiImportWarnings(
             [...new Set(warnings)].filter(
                 (warning) => typeof warning === "string" && warning.trim()
@@ -1038,7 +1105,7 @@ function ListeningTest() {
             return;
         }
 
-        const updatedParts = parts.map((part, index) => {
+        const allUpdatedParts = parts.map((part, index) => {
             const questionHtml =
                 index === activePart
                     ? questionEditorRef.current?.innerHTML || part.questionHtml
@@ -1050,6 +1117,28 @@ function ListeningTest() {
                 questions: syncedQuestions,
             };
         });
+
+        const selectedParts = allUpdatedParts.filter(
+            (part) => part.keepInTest !== false
+        );
+        if (allUpdatedParts.length > 4 && selectedParts.length !== 4) {
+            alert(
+                `AI ${allUpdatedParts.length} ta Part qaytardi. Testni saqlash uchun aynan 4 tasini tanlang.`
+            );
+            return;
+        }
+        const updatedParts = selectedParts;
+        const validationWarnings = getListeningImportWarnings(updatedParts);
+        if (
+            validationWarnings.length > 0 &&
+            !window.confirm(
+                `Testni tekshiring:\n${validationWarnings
+                    .map((warning) => `• ${warning}`)
+                    .join("\n")}\n\nBaribir saqlansinmi?`
+            )
+        ) {
+            return;
+        }
 
         const emptyIndex = updatedParts.findIndex(
             (part) => !part.questionHtml?.trim()
@@ -1093,7 +1182,7 @@ function ListeningTest() {
             return;
         }
 
-        setParts(updatedParts);
+        setParts(allUpdatedParts);
 
         const payloadParts = updatedParts.map((part) => ({
             transcript: part.transcript || "",
@@ -1214,18 +1303,41 @@ function ListeningTest() {
                 )}
 
                 <div className="part-tabs">
-                    {parts.map((_, i) => (
-                        <button
-                            key={`part-${i}`}
-                            type="button"
-                            className={activePart === i ? "active" : ""}
-                            onClick={() => {
-                                saveCurrentPart();
-                                setActivePart(i);
-                            }}
-                        >
-                            Part {i + 1}
-                        </button>
+                    {parts.map((part, i) => (
+                        <div className="part-tab" key={`part-${i}`}>
+                            <button
+                                type="button"
+                                className={activePart === i ? "active" : ""}
+                                onClick={() => {
+                                    saveCurrentPart();
+                                    setActivePart(i);
+                                }}
+                            >
+                                Part {i + 1}
+                            </button>
+                            {parts.length > 4 && (
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        checked={part.keepInTest !== false}
+                                        onChange={(event) =>
+                                            setParts((previous) =>
+                                                previous.map((item, index) =>
+                                                    index === i
+                                                        ? {
+                                                            ...item,
+                                                            keepInTest: event.target.checked,
+                                                        }
+                                                        : item
+                                                )
+                                            )
+                                        }
+                                        aria-label={`Include Part ${i + 1} in test`}
+                                    />
+                                    Keep
+                                </label>
+                            )}
+                        </div>
                     ))}
                 </div>
 

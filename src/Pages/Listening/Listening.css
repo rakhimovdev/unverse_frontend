@@ -35,6 +35,19 @@
   gap: 8px;
 }
 
+.part-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.part-tab label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
 .part-tabs button {
   padding: 6px 12px;
   border-radius: 10px;
@@ -365,6 +378,33 @@
   background: var(--u-card-bg-strong);
   line-height: 1.7;
   white-space: pre-wrap;
+}
+
+.listening-preview ul {
+  margin: 0.75em 0;
+  padding-left: 1.6em;
+  list-style: disc;
+}
+
+.listening-preview li {
+  margin: 0.3em 0;
+}
+
+.listening-preview table {
+  margin: 0.75em 0;
+  border-collapse: collapse;
+}
+
+.listening-preview th,
+.listening-preview td {
+  padding: 6px 10px;
+  border: 1px solid var(--u-border);
+  text-align: left;
+}
+
+.listening-preview th,
+.listening-preview strong {
+  font-weight: 700;
 }
 
 .listening-preview input,

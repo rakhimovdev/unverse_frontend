@@ -1,4 +1,5 @@
 import React from "react";
+import "./questionMarkup.css";
 
 const MARKER_REGEX = /\[\[([^\]]+)\]\]/g;
 
@@ -171,13 +172,17 @@ export const renderHtmlWithQuestionTokens = ({
                 const parts = [];
                 let lastIndex = 0;
                 let match;
+                let tokenIndex = 0;
 
                 while ((match = regex.exec(text))) {
                     if (match.index > lastIndex) {
                         parts.push(text.slice(lastIndex, match.index));
                     }
 
-                    const parsed = parseToken(match[1]);
+                    const parsed = parseToken(
+                        match[1],
+                        text.slice(0, match.index)
+                    );
 
                     if (!parsed) {
                         parts.push(match[0]);
@@ -187,11 +192,12 @@ export const renderHtmlWithQuestionTokens = ({
                             renderToken({
                                 parsed,
                                 currentIndex,
-                                key: `${key}-t-${currentIndex}`,
+                                key: `${key}-t-${tokenIndex}-${currentIndex}`,
                                 rawToken: match[1],
                             })
                         );
-                        questionIndex++;
+                        tokenIndex += 1;
+                        if (parsed.countQuestion !== false) questionIndex++;
                     }
 
                     lastIndex = match.index + match[0].length;
