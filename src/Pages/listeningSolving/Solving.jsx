@@ -10,6 +10,7 @@ import useAutoSubmitAtZero from "../../components/student-test/useAutoSubmitAtZe
 import { parseMcqOptions } from "../../utils/mcq";
 import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
 import { createAttemptKey } from "../../utils/resultAttempt";
+import { API_URL } from "../../config";
 import {
     formatWordLimit,
     getDisabledMatchingOptions,
@@ -382,6 +383,7 @@ function ListeningTest() {
     const location = useLocation();
     const navigate = useNavigate();
     const query = new URLSearchParams(location.search);
+    const isMockExam = query.get("mockExam") === "1";
     const mode = query.get("mode") === "resolving" ? "resolving" : "solving";
     const solvingAttemptId = query.get("solvingAttemptId");
     const homeworkId = query.get("homeworkId") || "";
@@ -418,6 +420,7 @@ function ListeningTest() {
     const [isFullscreen, setIsFullscreen] = useState(false);
     const isSubmittingRef = useRef(false);
     const [listeningHighlights, setListeningHighlights] = useState([]);
+    const mockExamLoadedRef = useRef(false);
     const [highlightMenu, setHighlightMenu] = useState({
         visible: false,
         top: 0,
@@ -433,27 +436,34 @@ function ListeningTest() {
 
     useEffect(() => {
         const fetchTest = async () => {
+            mockExamLoadedRef.current = false;
             try {
-                const res = await axios.get(`/testl/info/${id}`, {
+                const res = await axios.get(
+                    isMockExam ? "/mock-exam/section/listening" : `/testl/info/${id}`,
+                    {
                     headers: token ? { Authorization: `Bearer ${token}` } : {}
-                });
+                    }
+                );
                 if (!res.data) {
                     setError("Test ma'lumotlari topilmadi.");
                     return;
                 }
 
-                setTest(res.data);
+                const sectionData = isMockExam ? res.data : null;
+                const testData = isMockExam ? res.data.test : res.data;
+                if (!testData) throw new Error("The Listening test could not be loaded.");
+                setTest(testData);
                 const incomingParts =
-                    Array.isArray(res.data.parts) && res.data.parts.length
-                        ? res.data.parts
+                    Array.isArray(testData.parts) && testData.parts.length
+                        ? testData.parts
                         : [
                               {
                                   partNumber: 1,
-                                  transcript: res.data.transcript || "",
-                                  testText: res.data.testText || "",
-                                  questions: res.data.questions || [],
-                                  imageUrl: res.data.imageUrl || null,
-                                  audioUrl: res.data.audioUrl || null,
+                                  transcript: testData.transcript || "",
+                                  testText: testData.testText || "",
+                                  questions: testData.questions || [],
+                                  imageUrl: testData.imageUrl || null,
+                                  audioUrl: testData.audioUrl || null,
                               },
                           ];
 
@@ -467,7 +477,7 @@ function ListeningTest() {
                 setScoreSummary(null);
                 setIsResultModalOpen(false);
                 setShowResolvingPrompt(false);
-                startedAtRef.current = new Date();
+                startedAtRef.current = new Date(sectionData?.startedAt || Date.now());
 
                 const answers = incomingParts.map((part) => {
                     const defs = part.testText ? getQuestionDefs(part.testText) : [];
@@ -475,18 +485,26 @@ function ListeningTest() {
                     return Array(length).fill("");
                 });
                 let draft = null;
-                if (mode === "solving") {
+                if (!isMockExam && mode === "solving") {
                     try {
                         draft = JSON.parse(localStorage.getItem(`ielts-listening-draft:${id}`) || "null");
                     } catch (draftError) {
                         console.warn("Listening draft could not be restored.", draftError);
                     }
                 }
-                setUserAnswers(answers.map((empty, partIndex) =>
-                    Array.isArray(draft?.answers?.[partIndex])
-                        ? empty.map((_, questionIndex) => draft.answers[partIndex][questionIndex] || "")
-                        : empty
-                ));
+                setUserAnswers(
+                    isMockExam && Array.isArray(sectionData?.answers)
+                        ? answers.map((empty, partIndex) =>
+                              empty.map((_, questionIndex) =>
+                                  sectionData.answers?.[partIndex]?.[questionIndex] || ""
+                              )
+                          )
+                        : answers.map((empty, partIndex) =>
+                              Array.isArray(draft?.answers?.[partIndex])
+                                  ? empty.map((_, questionIndex) => draft.answers[partIndex][questionIndex] || "")
+                                  : empty
+                          )
+                );
                 setReviewFlags(answers.map((empty, partIndex) =>
                     empty.map((_, questionIndex) => Boolean(draft?.reviewFlags?.[partIndex]?.[questionIndex]))
                 ));
@@ -511,7 +529,13 @@ function ListeningTest() {
                             draft?.listeningStage === "audio" ? restoredActivePart + 1 : 0)
                     )
                 );
-                setSecondsLeft(Number.isInteger(draft?.secondsLeft) && draft.secondsLeft > 0 ? draft.secondsLeft : 1800);
+                setSecondsLeft(
+                    isMockExam
+                        ? sectionData.remainingSeconds
+                        : Number.isInteger(draft?.secondsLeft) && draft.secondsLeft > 0
+                            ? draft.secondsLeft
+                            : 1800
+                );
                 setReadSeconds(mode === "resolving" ? 0 : 30);
                 setReviewSeconds(Number.isInteger(draft?.reviewSeconds) ? draft.reviewSeconds : 120);
                 const restoredStage = draft?.listeningStage === "audio"
@@ -522,13 +546,36 @@ function ListeningTest() {
                 setListeningStage(mode === "resolving" ? "ready" : restoredStage);
                 setFontSize(["s", "m", "l"].includes(draft?.fontSize) ? draft.fontSize : "m");
                 setBackground(["white", "yellow", "dark"].includes(draft?.background) ? draft.background : "white");
+                mockExamLoadedRef.current = true;
             } catch (err) {
                 console.error("Test yuklashda xatolik:", err);
+                if (isMockExam && err.response?.status === 403) {
+                    navigate("/mock-exam", { replace: true });
+                    return;
+                }
                 setError("Test yuklashda xatolik yuz berdi.");
             }
         };
         fetchTest();
-    }, [id, token, mode]);
+    }, [id, token, mode, isMockExam, navigate]);
+
+    useEffect(() => {
+        if (!isMockExam || !mockExamLoadedRef.current || !userAnswers.length) return undefined;
+        const timer = window.setTimeout(() => {
+            axios.put("/mock-exam/section/listening/progress", { answers: userAnswers })
+                .catch((requestError) => {
+                    if (requestError.response?.status === 409 || requestError.response?.status === 403) {
+                        navigate("/mock-exam", { replace: true });
+                    } else {
+                        setScoreSaveError(
+                            requestError.response?.data?.message ||
+                                "Your Listening answers could not be saved."
+                        );
+                    }
+                });
+        }, 350);
+        return () => window.clearTimeout(timer);
+    }, [isMockExam, navigate, userAnswers]);
 
     useEffect(() => {
         if (!test || mode !== "solving" || !userAnswers.length) return;
@@ -724,6 +771,13 @@ function ListeningTest() {
         setScoreSaveError("");
         try {
             setSavingScore(true);
+            if (isMockExam) {
+                await axios.post("/mock-exam/section/listening/submit", {
+                    answers: userAnswers
+                });
+                navigate("/mock-exam", { replace: true });
+                return;
+            }
             const attemptKey = createAttemptKey("listening", test._id);
             const response = await axios.post(
                 "/scorel/add",
@@ -792,7 +846,7 @@ function ListeningTest() {
             isSubmittingRef.current = false;
             setSavingScore(false);
         }
-    }, [test, parts, userAnswers, results, mode, solvingAttemptId, homeworkId]);
+    }, [test, parts, userAnswers, results, mode, solvingAttemptId, homeworkId, isMockExam, navigate]);
 
     useAutoSubmitAtZero(
         secondsLeft,
@@ -1186,7 +1240,10 @@ function ListeningTest() {
     const partQuestions = activePartData?.questions || [];
     const partAnswers = userAnswers[activePart] || [];
     const partResults = results?.[activePart] || [];
-    const audioSrc = activePartData?.audioUrl || test?.audioUrl || "";
+    const audioSrc =
+        activePartData?.audioUrl ||
+        test?.audioUrl ||
+        (isMockExam ? `${API_URL}/testl/audio/${id}?part=${activePart}` : "");
     const totalAudioLabel = mode === "resolving"
         ? "No Time Limit"
         : formatCountdown(secondsLeft);
@@ -1264,9 +1321,11 @@ function ListeningTest() {
                     >
                         {isFullscreen ? "Exit full screen" : "Full screen"}
                     </button>
-                    <Link to="/listening" className="menu-item">
-                        All IELTS Listening Tests
-                    </Link>
+                    {!isMockExam ? (
+                        <Link to="/listening" className="menu-item">
+                            All IELTS Listening Tests
+                        </Link>
+                    ) : null}
                 </div>
             </header>
 

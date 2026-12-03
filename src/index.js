@@ -46,6 +46,8 @@ import PaymentSuccess from './Pages/PaymentSuccess/PaymentSuccess';
 import StudentSetup from './Pages/StudentSetup/StudentSetup';
 import TeacherGroups from './Pages/TeacherGroups/TeacherGroups';
 import StudentHomeworkDashboard from './Pages/StudentHomework/StudentHomeworkDashboard';
+import MockExam from './Pages/MockExam/MockExam';
+import MockUserRedirector from './components/auth/MockUserRedirector';
 
 const googleClientId = process.env.REACT_APP_GOOGLE_CLIENT_ID;
 
@@ -69,6 +71,7 @@ root.render(
         <AuthProvider>
           <BrowserRouter>
             <ScrollToTop />
+            <MockUserRedirector />
             <Navbar />
             <App />
             <PlatformAnimations />
@@ -108,6 +111,10 @@ root.render(
                 <Route path='/reading/:testId' element={<ReadingForm />} />
                 <Route path='/listening/audio/:id' element={<SolvingL />} />
                 <Route path='/writingpage/:id' element={<WritingPage />} />
+              </Route>
+
+              <Route element={<ProtectedRoute roles={['mock_user']} />}>
+                <Route path='/mock-exam' element={<MockExam />} />
               </Route>
 
               <Route element={<ProtectedRoute roles={['teacher']} />}>

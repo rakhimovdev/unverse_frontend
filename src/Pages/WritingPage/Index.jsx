@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import axios from "../../Api/Axios";
 import { getBackendAssetURL } from "../../config";
 import { createAttemptKey } from "../../utils/resultAttempt";
@@ -13,7 +13,9 @@ const TASKS = [
 function Index() {
     const { id } = useParams();
     const [searchParams] = useSearchParams();
+    const navigate = useNavigate();
     const homeworkId = searchParams.get("homeworkId") || "";
+    const isMockExam = searchParams.get("mockExam") === "1";
     const token = localStorage.getItem("token");
     const [test, setTest] = useState(null);
     const [activeTask, setActiveTask] = useState("task1");
@@ -22,26 +24,50 @@ function Index() {
     const [saving, setSaving] = useState(false);
     const [timeLeft, setTimeLeft] = useState(60 * 60);
     const startedAtRef = useRef(new Date());
+    const mockExamLoadedRef = useRef(false);
+    const submitInProgressRef = useRef(false);
 
     useEffect(() => {
         const getTest = async () => {
+            mockExamLoadedRef.current = false;
+            setError("");
             try {
-                const res = await axios.get(`/posts/${id}`, {
-                    headers: token ? { Authorization: `Bearer ${token}` } : {}
-                });
-                setTest(res.data);
-            } catch (error) {
-                console.error("GET test error:", error);
+                const res = await axios.get(
+                    isMockExam ? "/mock-exam/section/writing" : `/posts/${id}`,
+                    { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+                );
+                const sectionData = isMockExam ? res.data : null;
+                const writingTest = isMockExam ? res.data.test : res.data;
+                if (!writingTest) throw new Error("The Writing test could not be loaded.");
+                setTest(writingTest);
+                if (isMockExam) {
+                    setAnswers({
+                        task1: sectionData.answers?.[0]?.[0] || "",
+                        task2: sectionData.answers?.[0]?.[1] || ""
+                    });
+                    setTimeLeft(sectionData.remainingSeconds);
+                    startedAtRef.current = new Date(sectionData.startedAt);
+                } else {
+                    setAnswers({ task1: "", task2: "" });
+                    setTimeLeft(60 * 60);
+                    startedAtRef.current = new Date();
+                }
+                mockExamLoadedRef.current = true;
+            } catch (requestError) {
+                if (isMockExam && requestError.response?.status === 403) {
+                    navigate("/mock-exam", { replace: true });
+                    return;
+                }
+                setError(
+                    requestError.response?.data?.message ||
+                        requestError.message ||
+                        "The Writing test could not be loaded."
+                );
             }
         };
 
         getTest();
-    }, [id, token]);
-
-    useEffect(() => {
-        setTimeLeft(60 * 60);
-        startedAtRef.current = new Date();
-    }, [id]);
+    }, [id, isMockExam, navigate, token]);
 
     useEffect(() => {
         if (timeLeft <= 0) return;
@@ -52,6 +78,26 @@ function Index() {
 
         return () => clearInterval(intervalId);
     }, [timeLeft]);
+
+    useEffect(() => {
+        if (!isMockExam || !mockExamLoadedRef.current) return undefined;
+        const timer = window.setTimeout(() => {
+            axios.put("/mock-exam/section/writing/progress", {
+                task1Essay: answers.task1,
+                task2Essay: answers.task2
+            }).catch((requestError) => {
+                if (requestError.response?.status === 409 || requestError.response?.status === 403) {
+                    navigate("/mock-exam", { replace: true });
+                } else {
+                    setError(
+                        requestError.response?.data?.message ||
+                            "Your Writing answers could not be saved."
+                    );
+                }
+            });
+        }, 400);
+        return () => window.clearTimeout(timer);
+    }, [answers.task1, answers.task2, isMockExam, navigate]);
 
     const formatTime = (totalSeconds) => {
         const hours = Math.floor(totalSeconds / 3600)
@@ -81,7 +127,33 @@ function Index() {
         [answers.task1, answers.task2]
     );
 
-    const handleSubmit = async () => {
+    const handleSubmit = useCallback(async () => {
+        if (submitInProgressRef.current) return;
+        if (isMockExam) {
+            submitInProgressRef.current = true;
+            setSaving(true);
+            setError("");
+            try {
+                await axios.post("/mock-exam/section/writing/submit", {
+                    task1Essay: answers.task1,
+                    task2Essay: answers.task2
+                });
+                navigate("/mock-exam", { replace: true });
+            } catch (requestError) {
+                if (requestError.response?.status === 409 || requestError.response?.status === 403) {
+                    navigate("/mock-exam", { replace: true });
+                } else {
+                    setError(
+                        requestError.response?.data?.message ||
+                            "Your Writing answers could not be submitted."
+                    );
+                }
+            } finally {
+                submitInProgressRef.current = false;
+                setSaving(false);
+            }
+            return;
+        }
         if (!answers.task1.trim() || !answers.task2.trim()) {
             setError("Ikkala task uchun javob yozing!");
             return;
@@ -117,7 +189,7 @@ function Index() {
                     essay: answers.task1.trim(),
                     task: "task1",
                     language: "uz",
-                    prompt: task1.text || task1.topic,
+                    prompt: test.task1Text || (test.task === "task1" ? test.taskText : "") || test.task1Topic || test.topic,
                     writingId: test._id,
                     attemptKey,
                     homeworkId: homeworkId || undefined
@@ -136,7 +208,7 @@ function Index() {
                     essay: answers.task2.trim(),
                     task: "task2",
                     language: "uz",
-                    prompt: task2.text || task2.topic,
+                    prompt: test.task2Text || test.taskText || test.task2Topic || test.task1Topic || test.topic,
                     writingId: test._id,
                     attemptKey,
                     homeworkId: homeworkId || undefined,
@@ -172,9 +244,21 @@ function Index() {
         }
 
         setSaving(false);
-    };
+    }, [answers.task1, answers.task2, homeworkId, isMockExam, navigate, test, token]);
 
-    if (!test) return <h2>Loading...</h2>;
+    useEffect(() => {
+        if (isMockExam && timeLeft === 0 && !submitInProgressRef.current) {
+            handleSubmit();
+        }
+    }, [handleSubmit, isMockExam, timeLeft]);
+
+    if (!test) {
+        return (
+            <main className="mx-auto max-w-3xl px-5 py-16">
+                {error ? <p className="text-red-700" role="alert">{error}</p> : <p role="status">Loading Writing test…</p>}
+            </main>
+        );
+    }
 
     const sharedTopic = test.task1Topic || test.topic || "";
 
@@ -186,6 +270,7 @@ function Index() {
 
     const task1 = {
         topic: sharedTopic,
+        type: test.task1Type || "academic",
         image: test.task1Image || test.image || "",
         text: test.task1Text || (test.task === "task1" ? test.taskText : "") || ""
     };
@@ -246,7 +331,7 @@ function Index() {
                                 <p className="writing-test-topic">{task1.topic}</p>
                                 {task1.image ? (
                                     <img src={resolveImageSrc(task1.image)} alt="task 1" />
-                                ) : (
+                                ) : task1.type === "general" ? null : (
                                     <div className="no-image">Bu task uchun rasm yo'q.</div>
                                 )}
                                 {task1.text ? (

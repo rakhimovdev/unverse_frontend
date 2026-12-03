@@ -5,9 +5,11 @@ export const resolveDashboardPath = (role) => {
 };
 
 export const resolvePostLoginPath = (user) =>
-    user?.role === "student" && !user.studentType
-        ? "/student-setup"
-        : resolveDashboardPath(user?.role);
+    user?.role === "mock_user"
+        ? "/mock-exam"
+        : user?.role === "student" && !user.studentType
+            ? "/student-setup"
+            : resolveDashboardPath(user?.role);
 
 export const studentRoles = ["student", "mooc", "mock_user"];
 

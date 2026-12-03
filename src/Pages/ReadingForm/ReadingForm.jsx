@@ -508,6 +508,7 @@ function ReadingForm() {
     const mode = query.get("mode") === "resolving" ? "resolving" : "solving";
     const solvingAttemptId = query.get("solvingAttemptId");
     const homeworkId = query.get("homeworkId") || "";
+    const isMockExam = query.get("mockExam") === "1";
     const token = localStorage.getItem("token");
 
     /* ================= STATE ================= */
@@ -558,17 +559,21 @@ function ReadingForm() {
     const selectionTargetRef = useRef(null);
     const passageScrollPositionsRef = useRef(new Map());
     const previousPassageRef = useRef(0);
+    const mockExamLoadedRef = useRef(false);
 
     /* ================= LOAD TEST ================= */
 
     useEffect(() => {
         setLoadError("");
+        mockExamLoadedRef.current = false;
         axios
-            .get(`/test/${testId}`, {
+            .get(isMockExam ? "/mock-exam/section/reading" : `/test/${testId}`, {
                 headers: token ? { Authorization: `Bearer ${token}` } : {}
             })
             .then((res) => {
-                const data = res.data;
+                const sectionData = isMockExam ? res.data : null;
+                const data = isMockExam ? res.data.test : res.data;
+                if (!data) throw new Error("The Reading test could not be loaded.");
                 passageScrollPositionsRef.current.clear();
                 previousPassageRef.current = 0;
                 setTest(data);
@@ -580,7 +585,7 @@ function ReadingForm() {
                     return Array(defs.length).fill("");
                 });
                 let draft = null;
-                if (mode === "solving") {
+                if (!isMockExam && mode === "solving") {
                     try {
                         draft = JSON.parse(localStorage.getItem(`ielts-reading-draft:${testId}`) || "null");
                     } catch (error) {
@@ -588,11 +593,17 @@ function ReadingForm() {
                     }
                 }
                 setUserAnswers(
-                    answers.map((emptyAnswers, index) =>
-                        Array.isArray(draft?.answers?.[index])
-                            ? emptyAnswers.map((_, questionIndex) => draft.answers[index][questionIndex] || "")
-                            : emptyAnswers
-                    )
+                    isMockExam && Array.isArray(sectionData?.answers)
+                        ? answers.map((emptyAnswers, index) =>
+                              emptyAnswers.map((_, questionIndex) =>
+                                  sectionData.answers?.[index]?.[questionIndex] || ""
+                              )
+                          )
+                        : answers.map((emptyAnswers, index) =>
+                              Array.isArray(draft?.answers?.[index])
+                                  ? emptyAnswers.map((_, questionIndex) => draft.answers[index][questionIndex] || "")
+                                  : emptyAnswers
+                          )
                 );
                 setReviewFlags(
                     answers.map((emptyAnswers, index) =>
@@ -605,24 +616,53 @@ function ReadingForm() {
                 if (Array.isArray(draft?.questionHighlights)) setQuestionHighlights(data.passages.map((_, index) => draft.questionHighlights[index] || []));
                 setFontSize(["s", "m", "l"].includes(draft?.fontSize) ? draft.fontSize : "m");
                 setBackground(["white", "yellow", "dark"].includes(draft?.background) ? draft.background : "white");
-                setSecondsLeft(Number.isInteger(draft?.secondsLeft) && draft.secondsLeft > 0 ? draft.secondsLeft : 3600);
+                setSecondsLeft(
+                    isMockExam
+                        ? sectionData.remainingSeconds
+                        : Number.isInteger(draft?.secondsLeft) && draft.secondsLeft > 0
+                            ? draft.secondsLeft
+                            : 3600
+                );
                 setIsTimerPaused(false);
                 setActiveQuestion(0);
                 setHasChecked(false);
                 setScoreResult(null);
                 setIsResultModalOpen(false);
                 setShowResolvingPrompt(false);
-                startedAtRef.current = new Date();
+                startedAtRef.current = new Date(sectionData?.startedAt || Date.now());
+                mockExamLoadedRef.current = true;
             })
             .catch((err) => {
                 console.log("LOAD ERROR:", err.response?.data || err);
+                if (isMockExam && err.response?.status === 403) {
+                    navigate("/mock-exam", { replace: true });
+                    return;
+                }
                 setLoadError(
                     err.response?.data?.message ||
                     err.message ||
                     "The reading test could not be loaded."
                 );
             });
-    }, [testId, token, mode]);
+    }, [testId, token, mode, isMockExam, navigate]);
+
+    useEffect(() => {
+        if (!isMockExam || !mockExamLoadedRef.current || !userAnswers.length) return undefined;
+        const timer = window.setTimeout(() => {
+            axios.put("/mock-exam/section/reading/progress", { answers: userAnswers })
+                .catch((requestError) => {
+                    if (requestError.response?.status === 409 || requestError.response?.status === 403) {
+                        navigate("/mock-exam", { replace: true });
+                    } else {
+                        setScoreSaveError(
+                            requestError.response?.data?.message ||
+                                "Your Reading answers could not be saved."
+                        );
+                    }
+                });
+        }, 350);
+        return () => window.clearTimeout(timer);
+    }, [isMockExam, navigate, userAnswers]);
 
     useEffect(() => {
         if (!test || mode !== "solving" || !userAnswers.length) return;
@@ -1007,6 +1047,29 @@ function ReadingForm() {
 
     const handleSubmit = async () => {
         if (!test) return;
+        if (isMockExam) {
+            if (savingScore) return;
+            setSavingScore(true);
+            setScoreSaveError("");
+            try {
+                await axios.post("/mock-exam/section/reading/submit", {
+                    answers: userAnswers
+                });
+                navigate("/mock-exam", { replace: true });
+            } catch (requestError) {
+                if (requestError.response?.status === 409 || requestError.response?.status === 403) {
+                    navigate("/mock-exam", { replace: true });
+                } else {
+                    setScoreSaveError(
+                        requestError.response?.data?.message ||
+                            "Your Reading answers could not be submitted."
+                    );
+                }
+            } finally {
+                setSavingScore(false);
+            }
+            return;
+        }
         setHasChecked(true);
         const result = calculateScores();
         if (!result.hasAnswerKey) {
@@ -1601,7 +1664,7 @@ function ReadingForm() {
                             <span className="timer__paused">Paused</span>
                         ) : null}
                     </div>
-                    {mode !== "resolving" ? (
+                    {mode !== "resolving" && !isMockExam ? (
                         <>
                             <button
                                 type="button"

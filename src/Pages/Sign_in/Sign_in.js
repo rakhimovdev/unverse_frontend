@@ -33,9 +33,14 @@ function SignIn() {
             token: payload.token,
             user: payload.user
         });
-        navigate(redirectTo || resolvePostLoginPath(payload.user), {
+        navigate(
+            payload.user?.role === "mock_user"
+                ? "/mock-exam"
+                : redirectTo || resolvePostLoginPath(payload.user),
+            {
             replace: true
-        });
+            }
+        );
     };
 
     const handleSubmit = async (event) => {

@@ -60,6 +60,9 @@ const Navbar = () => {
     if (isAuthExperiencePath(location.pathname)) {
         return null;
     }
+    if (role === "mock_user") {
+        return null;
+    }
 
     const handleLogout = () => {
         logout();

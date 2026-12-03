@@ -1,5 +1,21 @@
 # Getting Started with Create React App
 
+## Mock IELTS exam flow
+
+Admins create `mock_user` accounts from **Admin Panel → Mock users**. A mock
+user is routed to the guided exam after login: audio check, Listening, Reading,
+Writing, then a completed screen. The exam resumes from its backend-persisted
+stage after refresh. Final IELTS-format bands appear only after an administrator
+has added Speaking and background AI Writing grading has completed.
+
+For local verification, run the backend with its existing MongoDB/JWT settings
+and AI Writing settings (`OPENAI_API_KEY`, `AI_WRITING_MODEL` or
+`OPENAI_MODEL`). Ensure at least one regular Listening, Reading, and Writing
+test exists. Start both apps, create a mock user in the admin panel, sign in
+with that account, and complete each stage. The mock API returns pending until
+both final score inputs are ready; then add the Speaking band from the admin
+Score dialog and verify both Academic and General Training Overall bands.
+
 This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
 
 ## Available Scripts

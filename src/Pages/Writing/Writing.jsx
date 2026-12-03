@@ -34,6 +34,7 @@ const INPUT_SNIPPET = `<input class="writing-inline-input" type="text" placehold
 
 function Writing() {
     const [activeTask, setActiveTask] = useState("task1");
+    const [task1Type, setTask1Type] = useState("academic");
     const [audience, setAudience] = useState("regular");
     const [forms, setForms] = useState({
         task1: { ...emptyForm },
@@ -199,7 +200,7 @@ function Writing() {
         if (!sharedTopic) {
             nextErrors.task1 = "Topic yozing!";
             nextErrors.task2 = "Topic yozing!";
-        } else if (!task1.image) {
+        } else if (task1Type === "academic" && !task1.image) {
             nextErrors.task1 = "Task 1 uchun rasm tanlang!";
         } else if (!task1.taskText.trim()) {
             nextErrors.task1 = "Task 1 matnini yozing!";
@@ -219,6 +220,7 @@ function Writing() {
 
         const formData = new FormData();
         formData.append("task1Topic", sharedTopic);
+        formData.append("task1Type", task1Type);
         formData.append("task1Text", task1.taskText.trim());
         formData.append("task2Topic", sharedTopic);
         formData.append("task2Text", task2.taskText.trim());
@@ -245,6 +247,7 @@ function Writing() {
             }
             setForms({ task1: { ...emptyForm }, task2: { ...emptyForm } });
             setAudience("regular");
+            setTask1Type("academic");
         } catch (err) {
             console.error(err);
             setErrors({ task1: "Xatolik yuz berdi!", task2: "Xatolik yuz berdi!" });
@@ -274,6 +277,17 @@ function Writing() {
                         >
                             <option value="regular">Oddiy test</option>
                             <option value="mooc">Mooc test uchun</option>
+                        </select>
+                    </div>
+                    <div className="writing-type">
+                        <label htmlFor="task1-type">Task 1 format</label>
+                        <select
+                            id="task1-type"
+                            value={task1Type}
+                            onChange={(e) => setTask1Type(e.target.value)}
+                        >
+                            <option value="academic">Academic - visual data</option>
+                            <option value="general">General Training - letter</option>
                         </select>
                     </div>
                     <div className="task-switch" role="tablist" aria-label="IELTS task switch">
@@ -443,7 +457,9 @@ function Writing() {
                                             </>
                                         )}
 
-                                        {task.imageRequired && (
+                                        {(task.key === "task1"
+                                            ? task1Type === "academic"
+                                            : task.imageRequired) && (
                                             <div className="file-row">
                                                 <input
                                                     id={`file-${task.key}`}
@@ -462,7 +478,9 @@ function Writing() {
                                     </div>
 
                                     <div className="panel-right">
-                                        {task.imageRequired ? (
+                                        {(task.key === "task1"
+                                            ? task1Type === "academic"
+                                            : task.imageRequired) ? (
                                             current.preview ? (
                                                 <div className="task1-preview">
                                                     <img
