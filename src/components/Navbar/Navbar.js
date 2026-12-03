@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FiMoon, FiSun } from "react-icons/fi";
 import { Menu, Snowflake, X } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
@@ -14,6 +14,7 @@ const Navbar = () => {
     const { token: authToken, user, logout } = useAuth();
     const { isDark, toggleTheme } = useTheme();
     const location = useLocation();
+    const navigate = useNavigate();
     const [isScrolled, setIsScrolled] = useState(false);
     const [snowEnabled, setSnowEnabledState] = useState(getSnowEnabled);
     const [menuOpen, setMenuOpen] = useState(false);
@@ -57,17 +58,50 @@ const Navbar = () => {
         return () => window.removeEventListener("bandup-snow-toggle", syncSnowPreference);
     }, []);
 
-    if (isAuthExperiencePath(location.pathname)) {
-        return null;
-    }
-    if (role === "mock_user") {
-        return null;
-    }
-
     const handleLogout = () => {
         logout();
         window.location.href = "/";
     };
+
+    const handleMockLogout = () => {
+        logout();
+        navigate("/", { replace: true });
+    };
+
+    if (isAuthExperiencePath(location.pathname)) {
+        return null;
+    }
+    if (role === "mock_user") {
+        return (
+            <nav className="site-nav" aria-label="Mock exam navigation">
+                <div className="site-nav__inner">
+                    <Link className="brand" to="/mock-exam">
+                        <span className="brand-mark">
+                            <img
+                                src={`${process.env.PUBLIC_URL}/bandup-icon.svg`}
+                                alt=""
+                            />
+                        </span>
+                        <div className="brand-text">
+                            <span>
+                                Band<span className="brand-text__accent">Up</span>
+                            </span>
+                            <span>IELTS Mock Exam</span>
+                        </div>
+                    </Link>
+                    <div className="site-nav__actions">
+                        <button
+                            type="button"
+                            className="nav-btn nav-btn--ghost"
+                            onClick={handleMockLogout}
+                        >
+                            Log out
+                        </button>
+                    </div>
+                </div>
+            </nav>
+        );
+    }
 
     return (
         <nav
