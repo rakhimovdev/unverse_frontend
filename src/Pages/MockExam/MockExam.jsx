@@ -4,10 +4,12 @@ import {
     ArrowRight,
     BookOpen,
     Check,
+    CheckCircle2,
     Clock3,
     Headphones,
     LoaderCircle,
     LockKeyhole,
+    Mic2,
     PenLine,
     ShieldCheck,
     Sparkles,
@@ -49,6 +51,33 @@ const EXAM_STEPS = [
     }
 ];
 
+const STEP_STYLES = {
+    locked: {
+        card: "border-white/10 bg-white/5 opacity-50 cursor-not-allowed",
+        icon: "bg-slate-800 text-slate-400",
+        badge: "border-slate-700 bg-slate-800 text-slate-400",
+        label: "Locked"
+    },
+    ready: {
+        card: "border-cyan-400/40 bg-cyan-400/10 hover:border-cyan-300/60",
+        icon: "bg-cyan-400/15 text-cyan-200",
+        badge: "border-cyan-300/25 bg-cyan-400/10 text-cyan-200",
+        label: "Ready"
+    },
+    inProgress: {
+        card: "border-amber-400/40 bg-amber-400/10",
+        icon: "bg-amber-400/15 text-amber-200",
+        badge: "border-amber-300/25 bg-amber-400/10 text-amber-200",
+        label: "In progress"
+    },
+    done: {
+        card: "border-emerald-400/30 bg-emerald-400/[0.08]",
+        icon: "bg-emerald-400/15 text-emerald-200",
+        badge: "border-emerald-300/25 bg-emerald-400/10 text-emerald-200",
+        label: "Done"
+    }
+};
+
 function MockExam() {
     const navigate = useNavigate();
     const { user } = useAuth();
@@ -61,9 +90,11 @@ function MockExam() {
     const [audioError, setAudioError] = useState("");
     const redirectingRef = useRef(false);
     const firstName = user?.fullname?.trim().split(/\s+/)[0] || user?.username || "there";
-    const completedSections = EXAM_STEPS.filter(
-        ({ key }) => session?.sections?.[key] === "completed"
-    ).length;
+    const completedSections = session?.stage === "completed"
+        ? EXAM_STEPS.length
+        : EXAM_STEPS.filter(
+            ({ key }) => session?.sections?.[key] === "completed"
+        ).length;
     const progressPercent = session?.stage === "completed"
         ? 100
         : Math.round((completedSections / EXAM_STEPS.length) * 100);
@@ -190,176 +221,193 @@ function MockExam() {
     };
 
     return (
-        <main className="relative isolate min-h-[80vh] overflow-hidden bg-slate-50 px-4 py-8 sm:px-6 lg:py-12">
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-                <div className="absolute -left-32 -top-32 h-96 w-96 rounded-full bg-cyan-200/40 blur-3xl" />
-                <div className="absolute -right-32 top-20 h-96 w-96 rounded-full bg-indigo-200/40 blur-3xl" />
-                <div className="absolute bottom-0 left-1/3 h-72 w-72 rounded-full bg-teal-100/70 blur-3xl" />
+        <main className="mock-exam-page relative isolate min-h-screen overflow-hidden bg-slate-950 px-4 py-8 text-slate-100 sm:px-6 sm:py-12">
+            <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+                <div className="absolute -left-40 -top-48 h-[34rem] w-[34rem] rounded-full bg-cyan-800/20 blur-3xl" />
+                <div className="absolute -right-40 top-12 h-[32rem] w-[32rem] rounded-full bg-blue-800/20 blur-3xl" />
+                <div className="absolute bottom-0 left-1/3 h-80 w-80 rounded-full bg-indigo-900/20 blur-3xl" />
             </div>
 
-            <div className="mx-auto max-w-6xl">
-                <header className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-                    <div>
-                        <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-cyan-100 bg-white/80 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.16em] text-cyan-800 shadow-sm">
-                            <Sparkles size={14} aria-hidden="true" />
-                            IELTS mock session
-                        </div>
-                        <h1 className="text-3xl font-black tracking-tight text-slate-950 sm:text-4xl">
-                            Welcome back, {firstName}
-                        </h1>
-                        <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
-                            Your focused IELTS exam, with each section saved as you go.
-                        </p>
-                    </div>
-                    {!loading && session ? (
-                        <div className="inline-flex w-fit items-center gap-2 rounded-full border border-white bg-white/80 px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm">
-                            <span className={`h-2.5 w-2.5 rounded-full ${session.stage === "completed" ? "bg-emerald-500" : "bg-cyan-500"}`} />
-                            {session.stage === "completed" ? "Exam submitted" : "One-time exam"}
-                        </div>
-                    ) : null}
-                </header>
-
+            <div className="mx-auto max-w-5xl">
                 {loading ? (
-                    <section className="rounded-[2rem] border border-white/80 bg-white/85 p-10 text-center shadow-xl shadow-slate-200/60 backdrop-blur">
-                        <LoaderCircle className="mx-auto animate-spin text-cyan-700" size={34} aria-hidden="true" />
-                        <p className="mt-4 font-semibold text-slate-800" role="status">Restoring your exam…</p>
-                        <p className="mt-1 text-sm text-slate-500">Loading your saved progress and section.</p>
-                    </section>
-                ) : error && !session ? (
-                    <section className="mx-auto max-w-2xl rounded-[2rem] border border-rose-100 bg-white/90 p-8 shadow-xl shadow-slate-200/60 backdrop-blur sm:p-10">
-                        <div className="grid h-14 w-14 place-items-center rounded-2xl bg-rose-50 text-rose-600">
-                            <ShieldCheck size={26} aria-hidden="true" />
+                    <div className="space-y-6" role="status" aria-label="Loading your exam">
+                        <div className="animate-pulse motion-reduce:animate-none rounded-3xl border border-white/10 bg-white/5 p-6 sm:p-8">
+                            <div className="h-4 w-36 rounded bg-white/10" />
+                            <div className="mt-4 h-9 max-w-sm rounded-lg bg-white/10" />
+                            <div className="mt-3 h-4 max-w-xl rounded bg-white/10" />
+                            <div className="mt-8 h-2 rounded-full bg-white/10" />
                         </div>
-                        <h2 className="mt-5 text-2xl font-bold text-slate-950">We couldn’t load your exam</h2>
-                        <p className="mt-2 text-slate-600" role="alert">{error}</p>
-                        <button
-                            type="button"
-                            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-slate-950 px-5 py-3 font-semibold text-white shadow-lg shadow-slate-900/15 transition hover:-translate-y-0.5 hover:bg-cyan-900 focus:outline-none focus:ring-4 focus:ring-cyan-200"
-                            onClick={loadSession}
-                        >
-                            Try again <ArrowRight size={17} aria-hidden="true" />
-                        </button>
+                        <div className="grid gap-4 md:grid-cols-3">
+                            {EXAM_STEPS.map((step) => (
+                                <div key={step.key} className="animate-pulse motion-reduce:animate-none h-40 rounded-2xl border border-white/10 bg-white/5 p-5">
+                                    <div className="h-10 w-10 rounded-xl bg-white/10" />
+                                    <div className="mt-5 h-5 w-28 rounded bg-white/10" />
+                                    <div className="mt-3 h-4 w-20 rounded bg-white/10" />
+                                </div>
+                            ))}
+                        </div>
+                        <p className="sr-only">Restoring your saved progress…</p>
+                    </div>
+                ) : error && !session ? (
+                    <section className="rounded-3xl border border-rose-400/25 bg-rose-950/30 p-6 shadow-2xl shadow-black/20 backdrop-blur sm:p-8">
+                        <div className="flex items-start gap-4">
+                            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-rose-400/10 text-rose-300">
+                                <ShieldCheck size={23} aria-hidden="true" />
+                            </span>
+                            <div>
+                                <h1 className="text-2xl font-bold text-slate-100 after:!content-none">We couldn’t load your exam</h1>
+                                <p className="mt-2 text-sm leading-6 text-rose-100/80" role="alert">{error}</p>
+                                <button
+                                    type="button"
+                                    className="mt-5 inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 font-semibold text-white transition duration-200 motion-reduce:transition-none hover:bg-cyan-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+                                    onClick={loadSession}
+                                >
+                                    Try again <ArrowRight size={17} aria-hidden="true" />
+                                </button>
+                            </div>
+                        </div>
                     </section>
                 ) : (
                     <>
+                        <header className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+                            <div>
+                                <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-cyan-300/20 bg-cyan-400/10 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.16em] text-cyan-200">
+                                    <Sparkles size={14} aria-hidden="true" />
+                                    BandUp · IELTS mock exam
+                                </div>
+                                <h1 className="text-3xl font-bold tracking-tight text-slate-100 sm:text-4xl after:!content-none">
+                                    {session?.stage === "completed" ? "Your exam report" : `Welcome back, ${firstName}`}
+                                </h1>
+                                <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400 sm:text-base">
+                                    {session?.stage === "completed"
+                                        ? results
+                                            ? "Your IELTS results are available below."
+                                            : "Your IELTS bands will appear here once your results are ready."
+                                        : "Your guided exam, saved progress, and next step — all in one place."}
+                                </p>
+                            </div>
+                            <span className={`inline-flex w-fit items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-semibold ${
+                                session?.stage === "completed"
+                                    ? "border-emerald-300/20 bg-emerald-400/10 text-emerald-200"
+                                    : "border-white/10 bg-white/5 text-slate-300"
+                            }`}>
+                                {session?.stage === "completed"
+                                    ? <CheckCircle2 size={15} aria-hidden="true" />
+                                    : <span className="h-2 w-2 rounded-full bg-cyan-300" />}
+                                {session?.stage === "completed" ? "Exam completed" : "One attempt"}
+                            </span>
+                        </header>
+
                         {error ? (
-                            <p className="mb-5 rounded-2xl border border-rose-100 bg-rose-50/90 px-5 py-4 text-sm font-medium text-rose-800" role="alert">
-                                {error}
-                            </p>
+                            <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-rose-400/25 bg-rose-950/30 px-4 py-4 text-sm text-rose-100 sm:flex-row sm:items-center sm:justify-between" role="alert">
+                                <span>{error}</span>
+                                <button
+                                    type="button"
+                                    className="w-fit rounded-lg border border-rose-300/20 px-3 py-2 font-semibold transition duration-200 motion-reduce:transition-none hover:bg-rose-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                                    onClick={loadSession}
+                                >
+                                    Retry
+                                </button>
+                            </div>
                         ) : null}
 
-                        <div className="grid gap-6 lg:grid-cols-[minmax(0,1.65fr)_minmax(280px,0.8fr)]">
-                            <section className="overflow-hidden rounded-[2rem] border border-white/80 bg-white/90 shadow-xl shadow-slate-200/60 backdrop-blur">
-                                <div className="relative overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-cyan-950 px-6 py-7 text-white sm:px-9 sm:py-9">
-                                    <div aria-hidden="true" className="absolute -right-12 -top-20 h-64 w-64 rounded-full border-[36px] border-white/[0.06]" />
-                                    <div className="relative flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-                                        <div>
-                                            <p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-300">Your exam roadmap</p>
-                                            <h2 className="mt-3 max-w-lg text-2xl font-bold leading-tight sm:text-3xl">
-                                                {session?.stage === "completed" ? "You made it through." : "Three sections. One focused session."}
-                                            </h2>
-                                            <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300">
-                                                Move at your own pace between sections. Your progress stays safely saved.
-                                            </p>
-                                        </div>
-                                        <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.07] px-4 py-3">
-                                            <div className="grid h-11 w-11 place-items-center rounded-xl bg-cyan-400/15 text-cyan-200">
-                                                <LockKeyhole size={21} aria-hidden="true" />
-                                            </div>
-                                            <div>
-                                                <p className="text-xl font-bold">{completedSections}/{EXAM_STEPS.length}</p>
-                                                <p className="text-xs text-slate-300">sections complete</p>
-                                            </div>
-                                        </div>
+                        <section className="rounded-3xl border border-white/10 bg-white/5 p-5 shadow-2xl shadow-black/20 backdrop-blur-xl transition duration-200 motion-reduce:transition-none hover:border-white/20 sm:p-6">
+                            {session?.stage !== "completed" ? (
+                                <>
+                            <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+                                <div>
+                                    <p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-300">Your exam roadmap</p>
+                                    <h2 className="mt-2 text-xl font-bold text-slate-100 after:!content-none sm:text-2xl">
+                                        {session?.stage === "completed" ? "A complete IELTS profile" : "Listening → Reading → Writing"}
+                                    </h2>
+                                    <p className="mt-1 text-sm text-slate-400">
+                                        Complete each section in order. Your work saves automatically.
+                                    </p>
+                                </div>
+                                <div className="rounded-xl border border-white/10 bg-slate-900/70 px-4 py-3 sm:min-w-48">
+                                    <div className="flex items-center justify-between gap-4 text-xs font-semibold text-slate-300">
+                                        <span>Exam progress</span>
+                                        <span className="tabular-nums">{completedSections}/{EXAM_STEPS.length} sections complete · {progressPercent}%</span>
+                                    </div>
+                                    <div
+                                        className="mt-3 h-2 overflow-hidden rounded-full bg-white/10"
+                                        role="progressbar"
+                                        aria-label="Exam progress"
+                                        aria-valuemin={0}
+                                        aria-valuemax={100}
+                                        aria-valuenow={progressPercent}
+                                    >
+                                        <div
+                                            className="h-full rounded-full bg-gradient-to-r from-cyan-500 via-sky-400 to-blue-400 transition-all duration-500 motion-reduce:transition-none"
+                                            style={{ width: `${progressPercent}%` }}
+                                        />
                                     </div>
                                 </div>
+                            </div>
 
-                                <div className="space-y-8 p-5 sm:p-8">
-                                    <div>
-                                        <div className="mb-3 flex items-center justify-between text-xs font-semibold text-slate-500">
-                                            <span>EXAM PROGRESS</span>
-                                            <span>{progressPercent}%</span>
-                                        </div>
-                                        <div
-                                            className="h-2 overflow-hidden rounded-full bg-slate-100"
-                                            role="progressbar"
-                                            aria-label="Exam progress"
-                                            aria-valuemin={0}
-                                            aria-valuemax={100}
-                                            aria-valuenow={progressPercent}
-                                        >
-                                            <div
-                                                className="h-full rounded-full bg-gradient-to-r from-cyan-600 to-teal-400 transition-all duration-500"
-                                                style={{ width: `${progressPercent}%` }}
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <ol className="grid gap-3 sm:grid-cols-3">
+                                    <div className="relative mt-6">
+                                        <div aria-hidden="true" className="pointer-events-none absolute left-[16.666%] right-[16.666%] top-10 hidden h-px bg-white/10 md:block" />
+                                        <ol className="relative grid grid-cols-1 gap-3 md:grid-cols-3 md:gap-4">
                                         {EXAM_STEPS.map((step) => {
                                             const status = session?.sections?.[step.key] || "not_started";
-                                            const isComplete = status === "completed";
-                                            const isCurrent =
-                                                session?.stage === step.key ||
-                                                session?.stage === `ready_${step.key}` ||
-                                                (session?.stage === "audio_check" && step.key === "listening");
+                                            const isDone = session?.stage === "completed" || status === "completed";
+                                            const isReady = session?.stage === `ready_${step.key}`;
+                                            const isInProgress = session?.stage === step.key;
+                                            const state = isDone ? "done" : isReady ? "ready" : isInProgress ? "inProgress" : "locked";
+                                            const style = STEP_STYLES[state];
                                             const Icon = step.icon;
+                                            const badgeIcon = isDone
+                                                ? <Check size={12} aria-hidden="true" />
+                                                : state === "locked"
+                                                    ? <LockKeyhole size={12} aria-hidden="true" />
+                                                    : null;
 
                                             return (
                                                 <li
                                                     key={step.key}
-                                                    className={`rounded-2xl border p-4 transition ${
-                                                        isComplete
-                                                            ? "border-emerald-100 bg-emerald-50/70"
-                                                            : isCurrent
-                                                                ? "border-cyan-200 bg-cyan-50/80 shadow-sm shadow-cyan-100"
-                                                                : "border-slate-100 bg-slate-50/80"
-                                                    }`}
+                                                    aria-current={isReady || isInProgress ? "step" : undefined}
+                                                    className={`relative z-10 rounded-2xl border p-4 text-center transition duration-200 motion-reduce:transition-none ${style.card}`}
                                                 >
-                                                    <div className="flex items-start justify-between">
-                                                        <span className={`grid h-10 w-10 place-items-center rounded-xl ${
-                                                            isComplete
-                                                                ? "bg-emerald-100 text-emerald-700"
-                                                                : isCurrent
-                                                                    ? "bg-cyan-100 text-cyan-800"
-                                                                    : "bg-white text-slate-500"
-                                                        }`}>
-                                                            {isComplete ? <Check size={19} aria-hidden="true" /> : <Icon size={19} aria-hidden="true" />}
-                                                        </span>
-                                                        <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${
-                                                            isComplete
-                                                                ? "bg-emerald-100 text-emerald-800"
-                                                                : isCurrent
-                                                                    ? "bg-cyan-100 text-cyan-800"
-                                                                    : "bg-white text-slate-500"
-                                                        }`}>
-                                                            {isComplete ? "Done" : isCurrent ? (session?.stage === `ready_${step.key}` || session?.stage === "audio_check" ? "Next up" : "In progress") : "Locked"}
-                                                        </span>
+                                                    <div className={`mx-auto grid h-12 w-12 place-items-center rounded-xl ${style.icon}`}>
+                                                        {isDone ? <Check size={21} aria-hidden="true" /> : <Icon size={21} aria-hidden="true" />}
                                                     </div>
-                                                    <h3 className="mt-4 font-bold text-slate-900">{step.title}</h3>
-                                                    <p className="mt-1 text-xs text-slate-500">{step.duration}</p>
+                                                    <h3 className="mt-3 font-bold text-slate-100">{step.title}</h3>
+                                                    <p className="mt-1 text-xs text-slate-400">{step.duration}</p>
+                                                    <span className={`mx-auto mt-3 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${style.badge}`}>
+                                                        {badgeIcon}
+                                                        {state === "ready" || state === "inProgress" ? (
+                                                            <span className={`h-1.5 w-1.5 rounded-full ${
+                                                                state === "ready"
+                                                                    ? "animate-pulse bg-cyan-300 motion-reduce:animate-none"
+                                                                    : "bg-amber-300"
+                                                            }`} />
+                                                        ) : null}
+                                                        {style.label}
+                                                    </span>
                                                 </li>
                                             );
                                         })}
-                                    </ol>
+                                        </ol>
+                                    </div>
 
-                                    <div className="border-t border-slate-100 pt-7">
+                                    <div className="mt-6 border-t border-white/10 pt-6">
                                         {session?.stage === "audio_check" ? (
-                                            <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+                                            <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-5 sm:p-6">
+                                              <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
                                                 <div>
-                                                    <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-cyan-800">
+                                                    <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-cyan-300">
                                                         <Volume2 size={17} aria-hidden="true" />
-                                                        Get set up
+                                                        Before you begin
                                                     </div>
-                                                    <h3 className="mt-2 text-2xl font-bold text-slate-950">Check your audio</h3>
-                                                    <p className="mt-2 max-w-xl text-sm leading-6 text-slate-600">
-                                                        Play the sample tone, check your headphones or speakers, then confirm you can hear it to unlock Listening.
+                                                    <h3 className="mt-2 text-xl font-bold text-slate-100">Check your audio</h3>
+                                                    <p className="mt-2 max-w-xl text-sm leading-6 text-slate-400">
+                                                        Play the sample tone and confirm you can hear it before starting Listening.
                                                     </p>
                                                 </div>
                                                 <div className="flex flex-col gap-3 sm:flex-row md:flex-col">
                                                     <button
                                                         type="button"
-                                                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-cyan-300 hover:bg-cyan-50 focus:outline-none focus:ring-4 focus:ring-cyan-100"
+                                                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-sm font-semibold text-slate-100 transition duration-200 motion-reduce:transition-none hover:border-white/25 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
                                                         onClick={playSample}
                                                     >
                                                         <Headphones size={17} aria-hidden="true" />
@@ -367,19 +415,20 @@ function MockExam() {
                                                     </button>
                                                     <button
                                                         type="button"
-                                                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-cyan-900/15 transition hover:-translate-y-0.5 hover:bg-cyan-800 focus:outline-none focus:ring-4 focus:ring-cyan-200 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:translate-y-0"
+                                                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-cyan-950/40 transition duration-200 motion-reduce:transition-none hover:bg-cyan-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
                                                         disabled={!samplePlayed || busy}
                                                         onClick={confirmAudio}
                                                     >
-                                                        {busy ? <LoaderCircle className="animate-spin" size={17} aria-hidden="true" /> : <Check size={17} aria-hidden="true" />}
+                                                        {busy ? <LoaderCircle className="animate-spin motion-reduce:animate-none" size={17} aria-hidden="true" /> : <Check size={17} aria-hidden="true" />}
                                                         I can hear the audio
                                                     </button>
                                                 </div>
                                                 {audioError ? (
-                                                    <p className="md:col-span-2 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700" role="alert">
+                                                    <p className="mt-4 rounded-xl border border-rose-300/20 bg-rose-950/40 px-4 py-3 text-sm text-rose-100" role="alert">
                                                         {audioError}
                                                     </p>
                                                 ) : null}
+                                              </div>
                                             </div>
                                         ) : null}
 
@@ -388,129 +437,179 @@ function MockExam() {
                                             const step = EXAM_STEPS.find((item) => item.key === section);
                                             const Icon = step?.icon || BookOpen;
                                             return (
-                                                <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                                                <div className="flex flex-col gap-5 rounded-2xl border border-cyan-300/20 bg-cyan-400/[0.06] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
                                                     <div className="flex items-start gap-4">
-                                                        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-cyan-100 text-cyan-800">
+                                                        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-cyan-400/10 text-cyan-200">
                                                             <Icon size={23} aria-hidden="true" />
                                                         </span>
                                                         <div>
-                                                            <p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-800">You’re ready</p>
-                                                            <h3 className="mt-1 text-2xl font-bold text-slate-950">Start {SECTION_LABELS[session.stage]}</h3>
-                                                            <p className="mt-1 text-sm text-slate-600">
+                                                            <p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-300">You’re ready</p>
+                                                            <h3 className="mt-1 text-2xl font-bold text-slate-100 after:!content-none">Start {SECTION_LABELS[session.stage]}</h3>
+                                                            <p className="mt-1 text-sm text-slate-400">
                                                                 {step?.duration} · Your timer begins when you start.
                                                             </p>
                                                         </div>
                                                     </div>
                                                     <button
                                                         type="button"
-                                                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-700 px-5 py-3.5 font-semibold text-white shadow-lg shadow-cyan-900/15 transition hover:-translate-y-0.5 hover:bg-cyan-800 focus:outline-none focus:ring-4 focus:ring-cyan-200 disabled:cursor-wait disabled:opacity-60"
+                                                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-700 px-5 py-3.5 font-semibold text-white shadow-lg shadow-cyan-950/40 transition duration-200 motion-reduce:transition-none hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 hover:bg-cyan-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 disabled:cursor-wait disabled:opacity-60"
                                                         disabled={busy}
                                                         onClick={() => startSection(section)}
                                                     >
-                                                        {busy ? <LoaderCircle className="animate-spin" size={18} aria-hidden="true" /> : null}
+                                                        {busy ? <LoaderCircle className="animate-spin motion-reduce:animate-none" size={18} aria-hidden="true" /> : null}
                                                         {busy ? "Starting…" : `Start ${SECTION_LABELS[session.stage]}`}
                                                         {!busy ? <ArrowRight size={18} aria-hidden="true" /> : null}
                                                     </button>
                                                 </div>
                                             );
                                         })() : null}
+                                    </div>
+                                </>
+                            ) : null}
 
                                         {session?.stage === "completed" ? (
                                             results ? (
-                                                <div>
-                                                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                                                <div className="space-y-5">
+                                                    <div className="flex items-center gap-3 rounded-2xl border border-emerald-300/20 bg-emerald-400/[0.07] px-4 py-3">
+                                                        <CheckCircle2 className="shrink-0 text-emerald-300" size={21} aria-hidden="true" />
                                                         <div>
-                                                            <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-700">Your report is ready</p>
-                                                            <h3 className="mt-1 text-2xl font-bold text-slate-950">Your IELTS results</h3>
+                                                            <p className="font-semibold text-emerald-100">Results available</p>
+                                                            <p className="text-xs text-emerald-100/70">Your IELTS result profile is ready.</p>
                                                         </div>
-                                                        <p className="text-sm text-slate-500">Bands are shown on the IELTS 0–9 scale.</p>
                                                     </div>
-                                                    <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                                                        {[
-                                                            ["Listening", results.listening],
-                                                            ["Reading", results.reading],
-                                                            ["Writing", results.writing],
-                                                            ["Speaking", results.speaking]
-                                                        ].map(([label, band]) => (
-                                                            <div key={label} className="flex items-center justify-between rounded-2xl border border-slate-100 bg-slate-50/80 px-5 py-4">
-                                                                <span className="font-semibold text-slate-700">{label}</span>
-                                                                <span className="text-2xl font-black tabular-nums text-slate-950">{Number(band).toFixed(1)}</span>
+
+                                                    <section className="rounded-2xl border border-white/10 bg-gradient-to-br from-slate-900 to-indigo-950/80 p-5 sm:p-6">
+                                                        <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+                                                            <div>
+                                                                <p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-300">Overall bands</p>
+                                                                <h3 className="mt-1 text-xl font-bold text-slate-100 after:!content-none">Your IELTS results</h3>
                                                             </div>
-                                                        ))}
-                                                    </div>
-                                                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                                                            <p className="text-xs text-slate-400">Bands are shown on the IELTS 0–9 scale.</p>
+                                                        </div>
+                                                        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                                                            {[
+                                                                ["Academic Overall", results.academicOverall],
+                                                                ["General Training Overall", results.generalTrainingOverall]
+                                                            ].map(([label, band], index) => (
+                                                                <div
+                                                                    key={label}
+                                                                    className={`rounded-2xl border p-5 ${
+                                                                        index === 0
+                                                                            ? "border-cyan-300/20 bg-cyan-400/[0.08]"
+                                                                            : "border-indigo-300/20 bg-indigo-400/[0.08]"
+                                                                    }`}
+                                                                >
+                                                                    <p className="text-sm font-medium text-slate-300">{label}</p>
+                                                                    <p className="mt-2 text-5xl font-bold tracking-tight tabular-nums text-white">{Number(band).toFixed(1)}</p>
+                                                                    <p className="mt-1 text-xs text-slate-400">Overall band score</p>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </section>
+
+                                                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                                                         {[
-                                                            ["Academic Overall", results.academicOverall],
-                                                            ["General Training Overall", results.generalTrainingOverall]
-                                                        ].map(([label, band], index) => (
-                                                            <div key={label} className={`rounded-2xl p-5 text-white ${
-                                                                index === 0
-                                                                    ? "bg-gradient-to-br from-cyan-700 to-teal-600"
-                                                                    : "bg-gradient-to-br from-indigo-700 to-violet-600"
-                                                            }`}>
-                                                                <p className="text-sm font-medium text-white/80">{label}</p>
-                                                                <p className="mt-1 text-4xl font-black tracking-tight tabular-nums">{Number(band).toFixed(1)}</p>
-                                                            </div>
-                                                        ))}
+                                                            ["Listening", results.listening, Headphones],
+                                                            ["Reading", results.reading, BookOpen],
+                                                            ["Writing", results.writing, PenLine],
+                                                            ["Speaking", results.speaking, Mic2]
+                                                        ].map(([label, band, Icon]) => {
+                                                            const score = Number(band);
+                                                            const barWidth = `${Math.max(0, Math.min(100, (score / 9) * 100))}%`;
+                                                            return (
+                                                                <article key={label} className="rounded-2xl border border-white/10 bg-white/5 p-4 transition duration-200 motion-reduce:transition-none hover:border-white/20 sm:p-5">
+                                                                    <div className="flex items-center gap-2 text-sm font-semibold text-slate-300">
+                                                                        <Icon size={16} className="text-cyan-300" aria-hidden="true" />
+                                                                        {label}
+                                                                    </div>
+                                                                    <p className="mt-4 text-4xl font-bold tabular-nums text-white">{score.toFixed(1)}</p>
+                                                                    <p className="mt-1 text-xs text-slate-500">Band / 9</p>
+                                                                    <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/10">
+                                                                        <div className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-blue-400" style={{ width: barWidth }} />
+                                                                    </div>
+                                                                </article>
+                                                            );
+                                                        })}
                                                     </div>
                                                 </div>
                                             ) : (
-                                                <div className="flex items-start gap-4 rounded-2xl border border-amber-100 bg-amber-50/80 p-5 sm:p-6">
-                                                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-800">
-                                                        <Clock3 size={21} aria-hidden="true" />
-                                                    </span>
-                                                    <div>
-                                                        <h3 className="text-lg font-bold text-slate-950">Your results are being prepared</h3>
-                                                        <p className="mt-1 text-sm leading-6 text-slate-600">
-                                                            Your exam is complete. Results will appear here after your Speaking score is added and final processing is complete.
-                                                        </p>
+                                                <div className="space-y-4">
+                                                    <div className="flex items-center gap-3 rounded-2xl border border-emerald-300/20 bg-emerald-400/[0.07] px-4 py-3">
+                                                        <CheckCircle2 className="shrink-0 text-emerald-300" size={21} aria-hidden="true" />
+                                                        <div>
+                                                            <p className="font-semibold text-emerald-100">Exam submitted</p>
+                                                            <p className="text-xs text-emerald-100/70">Your responses have been submitted.</p>
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex items-start gap-4 rounded-2xl border border-white/10 bg-white/5 p-5 sm:p-6" role="status" aria-live="polite">
+                                                        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-cyan-400/10 text-cyan-200">
+                                                            <Clock3 size={21} aria-hidden="true" />
+                                                        </span>
+                                                        <div>
+                                                            <h3 className="text-lg font-bold text-slate-100 after:!content-none">Your results are being prepared</h3>
+                                                            <p className="mt-1 text-sm leading-6 text-slate-400">
+                                                                Your results will be available after your Speaking score is added and final processing is complete.
+                                                            </p>
+                                                            <LoaderCircle className="mt-4 animate-spin motion-reduce:animate-none text-cyan-300" size={18} aria-hidden="true" />
+                                                        </div>
                                                     </div>
                                                 </div>
                                             )
                                         ) : null}
+                        </section>
+
+                        {session?.stage !== "completed" ? (
+                        <div className="mt-6 grid gap-6 md:grid-cols-2">
+                            <section className="rounded-2xl border border-white/10 bg-white/5 p-5 shadow-lg shadow-black/10 backdrop-blur transition duration-200 motion-reduce:transition-none hover:border-white/20 sm:p-6">
+                                <div className="flex items-center gap-3">
+                                    <span className="grid h-11 w-11 place-items-center rounded-xl bg-blue-400/10 text-blue-200">
+                                        <Clock3 size={21} aria-hidden="true" />
+                                    </span>
+                                    <div>
+                                        <h2 className="font-bold text-slate-100 after:!content-none">Exam format</h2>
+                                        <p className="mt-0.5 text-xs text-slate-400">Timed, guided sections</p>
                                     </div>
                                 </div>
+                                <ul className="mt-5 space-y-2.5">
+                                    {EXAM_STEPS.map(({ key, title, duration, icon: Icon }) => (
+                                        <li key={key} className="flex items-center justify-between rounded-xl border border-white/5 bg-slate-900/60 px-3.5 py-3">
+                                            <span className="flex items-center gap-2.5 text-sm font-medium text-slate-300">
+                                                <Icon size={16} className="text-cyan-300" aria-hidden="true" />
+                                                {title}
+                                            </span>
+                                            <span className="text-xs font-semibold text-slate-400">{duration}</span>
+                                        </li>
+                                    ))}
+                                </ul>
                             </section>
 
-                            <aside className="space-y-5">
-                                <section className="rounded-[2rem] border border-white/80 bg-white/85 p-6 shadow-lg shadow-slate-200/50 backdrop-blur sm:p-7">
-                                    <div className="flex items-center gap-3">
-                                        <span className="grid h-11 w-11 place-items-center rounded-2xl bg-indigo-50 text-indigo-700">
-                                            <Clock3 size={21} aria-hidden="true" />
-                                        </span>
-                                        <div>
-                                            <h2 className="font-bold text-slate-950">Exam format</h2>
-                                            <p className="text-xs text-slate-500">Timed, guided sections</p>
-                                        </div>
-                                    </div>
-                                    <div className="mt-5 space-y-3">
-                                        {EXAM_STEPS.map(({ key, title, duration, icon: Icon }) => (
-                                            <div key={key} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3">
-                                                <span className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
-                                                    <Icon size={16} className="text-slate-500" aria-hidden="true" />
-                                                    {title}
-                                                </span>
-                                                <span className="text-xs font-semibold text-slate-500">{duration}</span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </section>
-
-                                <section className="rounded-[2rem] bg-gradient-to-br from-cyan-800 to-teal-700 p-6 text-white shadow-lg shadow-cyan-900/15 sm:p-7">
-                                    <span className="grid h-11 w-11 place-items-center rounded-2xl bg-white/15 text-cyan-100">
-                                        <ShieldCheck size={22} aria-hidden="true" />
+                            <section className="rounded-2xl border border-white/10 bg-white/5 p-5 shadow-lg shadow-black/10 backdrop-blur transition duration-200 motion-reduce:transition-none hover:border-white/20 sm:p-6">
+                                <div className="flex items-center gap-3">
+                                    <span className="grid h-11 w-11 place-items-center rounded-xl bg-emerald-400/10 text-emerald-200">
+                                        <ShieldCheck size={21} aria-hidden="true" />
                                     </span>
-                                    <h2 className="mt-4 text-lg font-bold">Your exam, your pace</h2>
-                                    <p className="mt-2 text-sm leading-6 text-cyan-50/90">
-                                        Your work saves automatically. If you leave or refresh, you’ll return to the same section with its remaining time.
-                                    </p>
-                                    <div className="mt-5 flex items-center gap-2 border-t border-white/15 pt-4 text-xs font-semibold text-cyan-100">
-                                        <LockKeyhole size={15} aria-hidden="true" />
-                                        One attempt · Sections stay in order
+                                    <div>
+                                        <h2 className="font-bold text-slate-100 after:!content-none">Your exam, your pace</h2>
+                                        <p className="mt-0.5 text-xs text-slate-400">A calm, uninterrupted session</p>
                                     </div>
-                                </section>
-                            </aside>
+                                </div>
+                                <p className="mt-5 text-sm leading-6 text-slate-400">
+                                    Your work saves automatically. If you refresh or leave, you’ll return to the same section with its remaining time.
+                                </p>
+                                <div className="mt-5 flex flex-wrap gap-2">
+                                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/15 bg-emerald-400/[0.07] px-3 py-1.5 text-xs font-semibold text-emerald-200">
+                                        <Check size={13} aria-hidden="true" /> Autosaved
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/15 bg-cyan-400/[0.07] px-3 py-1.5 text-xs font-semibold text-cyan-200">
+                                        <LockKeyhole size={13} aria-hidden="true" /> One attempt
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-300/15 bg-indigo-400/[0.07] px-3 py-1.5 text-xs font-semibold text-indigo-200">
+                                        <ArrowRight size={13} aria-hidden="true" /> Sections stay in order
+                                    </span>
+                                </div>
+                            </section>
                         </div>
+                        ) : null}
                     </>
                 )}
             </div>
