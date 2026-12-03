@@ -3,6 +3,7 @@ import axios from "../../Api/Axios";
 import AdminAnalyticsPanel from "./AdminAnalyticsPanel";
 import AdminProPanel from "./AdminProPanel";
 import AdminResultsPanel from "./AdminResultsPanel";
+import AdminMockUsersPanel from "./AdminMockUsersPanel";
 import "./Admin.css";
 
 const READING_ACADEMIC_TABLE = [
@@ -476,6 +477,12 @@ function Admin() {
                             MOOC Accounts
                         </button>
                         <button
+                            className={`btn ${activeView === "mock" ? "btn--primary" : "btn--ghost"}`}
+                            onClick={() => setActiveView("mock")}
+                        >
+                            Mock users
+                        </button>
+                        <button
                             className={`btn ${activeView === "teachers" ? "btn--primary" : "btn--ghost"}`}
                             onClick={() => setActiveView("teachers")}
                         >
@@ -507,7 +514,9 @@ function Admin() {
                         </button>
                     </div>
 
-                    {activeView === "mooc" ? (
+                    {activeView === "mock" ? (
+                        <AdminMockUsersPanel active={activeView === "mock"} />
+                    ) : activeView === "mooc" ? (
                         <div className="admin-grid">
                             <section className="admin-card">
                                 <h2>MOOC Student qo'shish</h2>
