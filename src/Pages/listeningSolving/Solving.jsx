@@ -10,7 +10,7 @@ import useAutoSubmitAtZero from "../../components/student-test/useAutoSubmitAtZe
 import { parseMcqOptions } from "../../utils/mcq";
 import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
 import { createAttemptKey } from "../../utils/resultAttempt";
-import { API_URL } from "../../config";
+import { resolveListeningAudioURL } from "../../utils/audioUrls";
 import {
     formatWordLimit,
     getDisabledMatchingOptions,
@@ -404,7 +404,10 @@ function ListeningTest() {
     const [comparison, setComparison] = useState(null);
     const startedAtRef = useRef(new Date());
     const [error, setError] = useState(null);
+    const [audioLoadError, setAudioLoadError] = useState("");
     const audioRef = useRef(null);
+    const audioFailedRef = useRef(false);
+    const audioPendingStartRef = useRef(false);
     const testWrapperRef = useRef(null);
     const lastAudioTimeRef = useRef(0);
     const [secondsLeft, setSecondsLeft] = useState(1800);
@@ -721,17 +724,46 @@ function ListeningTest() {
         }
     };
 
+    const handleAudioLoadError = () => {
+        audioFailedRef.current = true;
+        setAudioLoadError("Listening audio could not be loaded. Check your connection and try again.");
+        if (audioPendingStartRef.current) {
+            audioPendingStartRef.current = false;
+            setPlayedParts((previous) =>
+                previous.map((played, index) => index === activePart ? false : played)
+            );
+        }
+        setListeningStage((stage) => stage === "audio" ? "ready" : stage);
+    };
+
+    const retryAudioLoad = () => {
+        const audio = audioRef.current;
+        if (!audio || playedParts[activePart]) return;
+        audioFailedRef.current = false;
+        audio.pause();
+        audio.currentTime = 0;
+        audio.load();
+    };
+
     const startCurrentAudio = async () => {
-        if (!audioRef.current || listeningStage !== "ready" || playedParts[activePart]) return;
+        if (
+            !audioRef.current ||
+            listeningStage !== "ready" ||
+            playedParts[activePart] ||
+            audioLoadError
+        ) return;
+        audioFailedRef.current = false;
+        audioPendingStartRef.current = true;
         setPlayedParts((previous) => previous.map((played, index) => index === activePart || played));
         setListeningStage("audio");
         lastAudioTimeRef.current = 0;
         try {
             await audioRef.current.play();
-        } catch (playError) {
+        } catch {
+            audioPendingStartRef.current = false;
             setPlayedParts((previous) => previous.map((played, index) => index === activePart ? false : played));
             setListeningStage("ready");
-            setScoreSaveError(playError.message || "Audio could not be played.");
+            setAudioLoadError("Listening audio could not be started. Check your connection and retry.");
         }
     };
 
@@ -1240,10 +1272,15 @@ function ListeningTest() {
     const partQuestions = activePartData?.questions || [];
     const partAnswers = userAnswers[activePart] || [];
     const partResults = results?.[activePart] || [];
-    const audioSrc =
-        activePartData?.audioUrl ||
-        test?.audioUrl ||
-        (isMockExam ? `${API_URL}/testl/audio/${id}?part=${activePart}` : "");
+    const audioUrl = activePartData?.audioUrl || test?.audioUrl;
+    const audioPath = activePartData?.audioPath || test?.audioPath;
+    const audioSrc = resolveListeningAudioURL({
+        audioUrl,
+        audioPath,
+        testId: test?._id || id,
+        partIndex: activePart
+    });
+    const audioMimeHint = audioUrl || audioPath || audioSrc;
     const totalAudioLabel = mode === "resolving"
         ? "No Time Limit"
         : formatCountdown(secondsLeft);
@@ -1273,9 +1310,14 @@ function ListeningTest() {
 
     useEffect(() => {
         if (!audioRef.current) return;
-        audioRef.current.load();
-        audioRef.current.currentTime = 0;
-    }, [audioSrc]);
+        const audio = audioRef.current;
+
+        return () => {
+            audioPendingStartRef.current = false;
+            audio.pause();
+            audio.currentTime = 0;
+        };
+    }, [activePart, audioSrc, test]);
 
     if (error) return <p style={{ color: "var(--u-danger)" }}>{error}</p>;
     if (!test) return <p>Loading test...</p>;
@@ -1354,9 +1396,20 @@ function ListeningTest() {
                         controls={false}
                         preload="auto"
                         onPlay={() => {
+                            if (audioFailedRef.current) {
+                                audioRef.current?.pause();
+                                return;
+                            }
+                            audioPendingStartRef.current = false;
+                            setAudioLoadError("");
                             setPlayedParts((previous) => previous.map((played, index) => index === activePart || played));
                             setListeningStage("audio");
                         }}
+                        onCanPlay={() => {
+                            audioFailedRef.current = false;
+                            setAudioLoadError("");
+                        }}
+                        onError={handleAudioLoadError}
                         onTimeUpdate={(event) => {
                             lastAudioTimeRef.current = event.currentTarget.currentTime;
                         }}
@@ -1365,23 +1418,42 @@ function ListeningTest() {
                                 event.currentTarget.currentTime = lastAudioTimeRef.current;
                             }
                         }}
-                        onPause={() => {
+                        onPause={(event) => {
                             if (
+                                audioRef.current === event.currentTarget &&
+                                !audioFailedRef.current &&
                                 listeningStage === "audio" &&
                                 !isSubmittingRef.current &&
                                 !audioRef.current?.ended
                             ) {
-                                audioRef.current?.play().catch(() => {});
+                                audioRef.current?.play().catch(() => {
+                                    audioFailedRef.current = true;
+                                    setAudioLoadError("Listening audio could not be resumed. Check your connection.");
+                                    setListeningStage("ready");
+                                });
                             }
                         }}
                         onEnded={handlePartAudioEnded}
                     >
                         <source
                             src={audioSrc || undefined}
-                            type={getAudioMime(audioSrc)}
+                            type={getAudioMime(audioMimeHint)}
                         />
                         Sizning brauzeringiz audio qo‘llab-quvvatlamaydi.
                     </audio>
+                    {audioLoadError ? (
+                        <div className="listening-audio-error" role="alert">
+                            <span>{audioLoadError}</span>
+                            <button
+                                className="listening-test-button"
+                                type="button"
+                                onClick={retryAudioLoad}
+                                disabled={playedParts[activePart]}
+                            >
+                                Retry loading audio
+                            </button>
+                        </div>
+                    ) : null}
                     {listeningStage === "reading" ? (
                         <p role="status">Read the questions for Part {activePart + 1}. Audio starts in {readSeconds} seconds.</p>
                     ) : null}
@@ -1390,7 +1462,7 @@ function ListeningTest() {
                             className="listening-test-button listening-test-button--primary"
                             type="button"
                             onClick={startCurrentAudio}
-                            disabled={playedParts[activePart]}
+                            disabled={playedParts[activePart] || Boolean(audioLoadError)}
                         >
                             Start Part {activePart + 1} audio
                         </button>

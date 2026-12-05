@@ -68,6 +68,60 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    flex-wrap: wrap;
+}
+
+.block-import-status {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 7px;
+    border-radius: 999px;
+    background: var(--u-tint);
+    color: var(--u-muted);
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.block-import-status--ready {
+    background: var(--u-warning-bg);
+    color: var(--u-warning);
+}
+
+.block-import-status--processing {
+    background: var(--u-action-bg);
+    color: var(--u-on-primary);
+}
+
+.block-import-status--done {
+    background: var(--u-success-action);
+    color: var(--u-on-primary);
+}
+
+.block-import-status--error {
+    background: var(--u-danger);
+    color: var(--u-on-primary);
+}
+
+.block-import-warning {
+    margin: 10px 0;
+    color: var(--u-warning);
+    font-size: 13px;
+}
+
+.block-import-needs-answer {
+    flex-basis: 100%;
+    color: var(--u-warning);
+    font-size: 11px;
+}
+
+.block-import-retry {
+    padding: 3px 7px;
+    border: 1px solid var(--u-border);
+    border-radius: 6px;
+    background: var(--u-surface);
+    color: var(--u-ink);
+    font-size: 11px;
+    cursor: pointer;
 }
 
 .passage-tab label {

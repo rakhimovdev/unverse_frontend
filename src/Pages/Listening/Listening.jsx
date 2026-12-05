@@ -253,6 +253,11 @@ const TOKEN_BUTTONS = [
     { key: "input", label: "Input", token: "[[input]]" },
     { key: "textarea", label: "Textarea", token: "[[textarea]]" },
     { key: "mc", label: "Multiple choice", token: "[[mc]]" },
+    {
+        key: "mcq",
+        label: "MCQ (matnli)",
+        token: "[[mcq:Variant A|Variant B|Variant C|Variant D]]",
+    },
     { key: "multi", label: "Multi (choose 2)", token: "[[multi: A|B|C|D|E]]" },
     { key: "checkbox2", label: "Checkbox (2)", token: "[[checkbox:2]]" },
     { key: "checkbox3", label: "Checkbox (3)", token: "[[checkbox:3]]" },
@@ -291,11 +296,20 @@ const TOKEN_BUTTONS = [
     },
     { key: "flow", label: "Flow-chart completion", token: "[[flow-chart]]" },
     { key: "summary", label: "Summary completion", token: "[[summary]]" },
+    { key: "summary-limit", label: "Summary (2 words)", token: "[[summary:words=2]]" },
+    {
+        key: "summary-list",
+        label: "Summary (word list)",
+        token: "[[summary-with-list:A|B|C|D]]",
+    },
     { key: "select", label: "Select (A|B|C)", token: "[[select: A|B|C]]" },
 ];
 
 const createEmptyPart = () => ({
+    transcript: "",
     questionHtml: "",
+    sourceQuestionsText: "",
+    answerSourceText: "",
     questions: [],
     imageFile: null,
     imagePreview: null,
@@ -710,6 +724,10 @@ function ListeningTest() {
     const [saving, setSaving] = useState(false);
     const [formatToolbar, setFormatToolbar] = useState(null);
     const [textColor, setTextColor] = useState("#111827");
+    const [blockStatuses, setBlockStatuses] = useState(["Empty", "Empty", "Empty", "Empty"]);
+    const [blockErrors, setBlockErrors] = useState(["", "", "", ""]);
+    const [needsAnswerNumbers, setNeedsAnswerNumbers] = useState([[], [], [], []]);
+    const [questionNumbersByPart, setQuestionNumbersByPart] = useState([[], [], [], []]);
 
     const questionEditorRef = useRef(null);
     const formatRangeRef = useRef(null);
@@ -746,16 +764,166 @@ function ListeningTest() {
         const questionHtml = questionEditorRef.current?.innerHTML || "";
         updatePart(activePart, {
             questionHtml,
+            sourceQuestionsText:
+                questionEditorRef.current?.innerText ??
+                questionEditorRef.current?.textContent ??
+                "",
             questions: syncQuestions(questionHtml, currentPart.questions),
         });
     };
 
     const handleQuestionInput = () => {
         const html = questionEditorRef.current?.innerHTML || "";
+        const sourceQuestionsText =
+            questionEditorRef.current?.innerText ??
+            questionEditorRef.current?.textContent ??
+            "";
         updatePart(activePart, {
             questionHtml: html,
+            sourceQuestionsText,
             questions: syncQuestions(html, currentPart.questions),
         });
+        setBlockStatuses((previous) =>
+            previous.map((status, index) =>
+                index === activePart
+                    ? sourceQuestionsText.trim() ? "Ready" : "Empty"
+                    : status
+            )
+        );
+        setBlockErrors((previous) =>
+            previous.map((error, index) => index === activePart ? "" : error)
+        );
+    };
+
+    const getPartSource = (index) => {
+        const part = parts[index] || createEmptyPart();
+        return {
+            passageText: part.transcript || "",
+            questionsText: index === activePart
+                ? questionEditorRef.current?.innerText ??
+                    questionEditorRef.current?.textContent ??
+                    part.sourceQuestionsText ??
+                    ""
+                : part.sourceQuestionsText ?? part.questionHtml ?? "",
+        };
+    };
+
+    const processPart = async (index) => {
+        const source = getPartSource(index);
+        if (!source.questionsText.trim()) {
+            setBlockErrors((previous) =>
+                previous.map((error, itemIndex) =>
+                    itemIndex === index ? "Questions text is required." : error
+                )
+            );
+            setBlockStatuses((previous) =>
+                previous.map((status, itemIndex) => itemIndex === index ? "Error" : status)
+            );
+            return false;
+        }
+        setBlockStatuses((previous) =>
+            previous.map((status, itemIndex) => itemIndex === index ? "Processing" : status)
+        );
+        setBlockErrors((previous) =>
+            previous.map((error, itemIndex) => itemIndex === index ? "" : error)
+        );
+        try {
+            const { data } = await axios.post("/admin/tests/import-block", {
+                testType: "listening",
+                partIndex: index + 1,
+                passageText: source.passageText,
+                questionsText: source.questionsText,
+                answersText: parts[index]?.answerSourceText || "",
+            });
+            setParts((previous) =>
+                previous.map((part, itemIndex) => {
+                    if (itemIndex !== index) return part;
+                    const questions = syncQuestions(data.questionsHtml).map((question, questionIndex) => ({
+                        ...question,
+                        value: data.answers?.[questionIndex]?.value || "",
+                    }));
+                    return {
+                        ...part,
+                        transcript: data.passageText,
+                        questionHtml: data.questionsHtml,
+                        sourceQuestionsText: data.questionsHtml,
+                        questions,
+                    };
+                })
+            );
+            setNeedsAnswerNumbers((previous) =>
+                previous.map((numbers, itemIndex) =>
+                    itemIndex === index ? data.needsAnswerNumbers || [] : numbers
+                )
+            );
+            setQuestionNumbersByPart((previous) =>
+                previous.map((numbers, itemIndex) =>
+                    itemIndex === index ? data.questionNumbers || [] : numbers
+                )
+            );
+            setBlockStatuses((previous) =>
+                previous.map((status, itemIndex) => itemIndex === index ? "Done" : status)
+            );
+            return true;
+        } catch (error) {
+            const message =
+                error.response?.data?.message ||
+                error.response?.data?.error ||
+                error.message ||
+                "AI import failed.";
+            setBlockErrors((previous) =>
+                previous.map((item, itemIndex) => itemIndex === index ? message : item)
+            );
+            setBlockStatuses((previous) =>
+                previous.map((status, itemIndex) => itemIndex === index ? "Error" : status)
+            );
+            return false;
+        }
+    };
+
+    const importAllParts = async () => {
+        const readyIndices = parts
+            .map((_, index) => index)
+            .filter((index) => getPartSource(index).questionsText.trim());
+        let nextIndex = 0;
+        await Promise.all(
+            Array.from({ length: Math.min(3, readyIndices.length) }, async () => {
+                while (nextIndex < readyIndices.length) {
+                    const index = readyIndices[nextIndex];
+                    nextIndex += 1;
+                    await processPart(index);
+                }
+            })
+        );
+    };
+
+    const handlePartTextExtract = (text, target) => {
+        updatePart(
+            activePart,
+            target === "passage"
+                ? { transcript: text }
+                : {
+                    questionHtml: text
+                        .replace(/&/g, "&amp;")
+                        .replace(/</g, "&lt;")
+                        .replace(/>/g, "&gt;")
+                        .replace(/\r\n?/g, "\n")
+                        .split("\n")
+                        .map((line) => `<p>${line}</p>`)
+                        .join(""),
+                    sourceQuestionsText: text,
+                }
+        );
+        const source = getPartSource(activePart);
+        const hasQuestions = target === "questions" ? Boolean(text.trim()) : Boolean(source.questionsText.trim());
+        setBlockStatuses((previous) =>
+            previous.map((status, index) =>
+                index === activePart ? hasQuestions ? "Ready" : "Empty" : status
+            )
+        );
+        setBlockErrors((previous) =>
+            previous.map((error, index) => index === activePart ? "" : error)
+        );
     };
 
     const handleTextImport = (parsed, answerKey) => {
@@ -777,10 +945,24 @@ function ListeningTest() {
         });
 
         questionEditorRef.current.innerHTML = updatedHtml;
+        const sourceQuestionsText =
+            questionEditorRef.current?.innerText ??
+            questionEditorRef.current?.textContent ??
+            "";
         updatePart(activePart, {
             questionHtml: updatedHtml,
+            sourceQuestionsText,
             questions,
         });
+        setBlockStatuses((previous) =>
+            previous.map((status, index) =>
+                index === activePart
+                    ? currentPart.transcript || sourceQuestionsText.trim()
+                        ? "Ready"
+                        : "Empty"
+                    : status
+            )
+        );
     };
 
     const handleFileImport = (json, passedWarnings = []) => {
@@ -1019,6 +1201,16 @@ function ListeningTest() {
                 value: nextAnswers[i] || "",
             })),
         });
+        setNeedsAnswerNumbers((previous) =>
+            previous.map((numbers, index) =>
+                index === activePart
+                    ? numbers.filter((number) => {
+                        const questionIndex = questionNumbersByPart[index].indexOf(number);
+                        return questionIndex < 0 || !String(nextAnswers[questionIndex] || "").trim();
+                    })
+                    : numbers
+            )
+        );
     };
 
     const handlePartImageChange = (index, e) => {
@@ -1072,6 +1264,10 @@ function ListeningTest() {
         setShowAiReviewBanner(false);
         setAiImportWarnings([]);
         setCopiedKey(null);
+        setBlockStatuses(["Empty", "Empty", "Empty", "Empty"]);
+        setBlockErrors(["", "", "", ""]);
+        setNeedsAnswerNumbers([[], [], [], []]);
+        setQuestionNumbersByPart([[], [], [], []]);
         if (questionEditorRef.current) questionEditorRef.current.innerHTML = "";
     };
 
@@ -1263,7 +1459,7 @@ function ListeningTest() {
                                 onChange={(e) => setAudioMode(e.target.value)}
                             />
                             <div>
-                                <strong>Hammasiga bitta audio</strong>
+                                <strong>Full audio</strong>
                                 <span>Bitta fayl 4 ta part uchun umumiy ishlatiladi.</span>
                             </div>
                         </label>
@@ -1281,7 +1477,7 @@ function ListeningTest() {
                                 onChange={(e) => setAudioMode(e.target.value)}
                             />
                             <div>
-                                <strong>Har partga alohida audio</strong>
+                                <strong>Audio per part</strong>
                                 <span>Har bir part uchun alohida fayl yuklanadi.</span>
                             </div>
                         </label>
@@ -1315,6 +1511,30 @@ function ListeningTest() {
                             >
                                 Part {i + 1}
                             </button>
+                            <span
+                                className={`block-import-status block-import-status--${blockStatuses[i].toLowerCase()}`}
+                                title={blockErrors[i] || undefined}
+                            >
+                                {blockStatuses[i]}
+                            </span>
+                            {needsAnswerNumbers[i].length > 0 && (
+                                <span className="block-import-needs-answer">
+                                    Needs answer: {needsAnswerNumbers[i].join(", ")}
+                                </span>
+                            )}
+                            {blockStatuses[i] === "Error" && (
+                                <button
+                                    type="button"
+                                    className="block-import-retry"
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        processPart(i);
+                                    }}
+                                    disabled={blockStatuses.includes("Processing")}
+                                >
+                                    Retry
+                                </button>
+                            )}
                             {parts.length > 4 && (
                                 <label>
                                     <input
@@ -1345,7 +1565,39 @@ function ListeningTest() {
                     module="listening"
                     onTextImport={handleTextImport}
                     onFileImport={handleFileImport}
+                    onTextExtract={handlePartTextExtract}
+                    answersText={currentPart.answerSourceText || ""}
+                    onAnswersTextChange={(answerSourceText) =>
+                        updatePart(activePart, { answerSourceText })
+                    }
+                    onAiImport={() => processPart(activePart)}
+                    onImportAll={importAllParts}
+                    importAllDisabled={parts.some(
+                        (_, index) => !getPartSource(index).questionsText.trim()
+                    )}
+                    aiImportDisabled={
+                        !getPartSource(activePart).questionsText.trim() ||
+                        blockStatuses.includes("Processing")
+                    }
+                    isAiImporting={blockStatuses.includes("Processing")}
                 />
+                {blockErrors[activePart] ? (
+                    <p className="ai-import-error" role="alert">
+                        {blockErrors[activePart]}
+                    </p>
+                ) : null}
+                <div className="listening-field">
+                    <label htmlFor={`part-transcript-${activePart}`}>
+                        Part {activePart + 1} transcript (ixtiyoriy)
+                    </label>
+                    <textarea
+                        id={`part-transcript-${activePart}`}
+                        value={currentPart.transcript || ""}
+                        onChange={(event) => updatePart(activePart, { transcript: event.target.value })}
+                        placeholder="Transcript (optional)"
+                        rows={5}
+                    />
+                </div>
                 <div className="part-image-row">
                     {audioMode === "perPart" && (
                         <div className="listening-field">

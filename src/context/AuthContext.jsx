@@ -63,6 +63,7 @@ export const AuthProvider = ({ children }) => {
         saveAuthSession({ token: nextToken, user: nextUser });
         setToken(nextToken);
         setUser(nextUser);
+        setLoading(false);
     };
 
     const logout = () => {

@@ -69,6 +69,21 @@
     font-weight: 700;
 }
 
+.listening-audio-error {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 12px 14px;
+    color: var(--u-danger);
+    background: var(--u-danger-bg);
+    border: 1px solid var(--u-danger-border);
+    border-radius: 10px;
+    font-weight: 600;
+}
+
 .listening-audio-stage audio {
     display: none;
 }

@@ -661,10 +661,26 @@ function AiImportReview({
 const emptyPassage = {
     readingText: "",
     testText: "",
+    sourcePassageText: "",
+    sourceQuestionsText: "",
+    answerSourceText: "",
     questions: [],
     imageFile: null,
     imagePreview: null,
 };
+
+const escapeEditorText = (value) =>
+    String(value || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+
+const plainTextToEditorHtml = (value) =>
+    String(value || "")
+        .replace(/\r\n?/g, "\n")
+        .split("\n")
+        .map((line) => `<p>${escapeEditorText(line)}</p>`)
+        .join("");
 
 const TOKEN_BUTTONS = [
     { key: "input", label: "Input", token: "[[input]]" },
@@ -731,6 +747,11 @@ export default function CreateReadingTest() {
     const [showAiReviewBanner, setShowAiReviewBanner] = useState(false);
     const [aiImportWarnings, setAiImportWarnings] = useState([]);
     const [pendingAiImport, setPendingAiImport] = useState(null);
+    const [blockStatuses, setBlockStatuses] = useState(["Empty", "Empty", "Empty"]);
+    const [blockErrors, setBlockErrors] = useState(["", "", ""]);
+    const [blockWarnings, setBlockWarnings] = useState(["", "", ""]);
+    const [needsAnswerNumbers, setNeedsAnswerNumbers] = useState([[], [], []]);
+    const [questionNumbersByPassage, setQuestionNumbersByPassage] = useState([[], [], []]);
     const [saveError, setSaveError] = useState("");
     const retryAiImportRef = useRef(null);
     const registerAiImportRetry = useCallback((retry) => {
@@ -868,11 +889,16 @@ export default function CreateReadingTest() {
             const copy = [...prev];
             const html = questionEditorRef.current?.innerHTML || "";
             const existingQuestions = copy[activePassage]?.questions || [];
+            const passageHtml = editorRef.current?.innerHTML || "";
 
             copy[activePassage] = {
                 ...copy[activePassage],
-                readingText: editorRef.current.innerHTML,
+                readingText: passageHtml,
                 testText: html,
+                sourcePassageText:
+                    editorRef.current?.innerText ?? editorRef.current?.textContent ?? "",
+                sourceQuestionsText:
+                    questionEditorRef.current?.innerText ?? questionEditorRef.current?.textContent ?? "",
                 questions: syncQuestions(html, existingQuestions),
             };
 
@@ -881,8 +907,18 @@ export default function CreateReadingTest() {
     };
 
     useEffect(() => {
-        editorRef.current.innerHTML = current.readingText;
-        questionEditorRef.current.innerHTML = current.testText;
+        if (
+            editorRef.current &&
+            editorRef.current.innerHTML !== current.readingText
+        ) {
+            editorRef.current.innerHTML = current.readingText;
+        }
+        if (
+            questionEditorRef.current &&
+            questionEditorRef.current.innerHTML !== current.testText
+        ) {
+            questionEditorRef.current.innerHTML = current.testText;
+        }
     }, [activePassage, current.readingText, current.testText]);
 
     const syncQuestions = (html, existingQuestions = []) => {
@@ -891,6 +927,200 @@ export default function CreateReadingTest() {
             value: existingQuestions[i]?.value || "",
             type: def.type,
         }));
+    };
+
+    const getPassageSource = (index) => {
+        const passage = passages[index] || emptyPassage;
+        if (index === activePassage) {
+            return {
+                passageText: editorRef.current?.innerText ?? editorRef.current?.textContent ?? "",
+                questionsText: questionEditorRef.current?.innerText ?? questionEditorRef.current?.textContent ?? "",
+            };
+        }
+        return {
+            passageText: passage.sourcePassageText ?? passage.readingText ?? "",
+            questionsText: passage.sourceQuestionsText ?? passage.testText ?? "",
+        };
+    };
+
+    const processPassage = async (index) => {
+        const source = getPassageSource(index);
+        if (!source.passageText.trim() || !source.questionsText.trim()) {
+            setBlockErrors((previous) =>
+                previous.map((error, itemIndex) =>
+                    itemIndex === index
+                        ? "Passage text and question text are both required."
+                        : error
+                )
+            );
+            setBlockStatuses((previous) =>
+                previous.map((status, itemIndex) => itemIndex === index ? "Error" : status)
+            );
+            return false;
+        }
+        setBlockStatuses((previous) =>
+            previous.map((status, itemIndex) => itemIndex === index ? "Processing" : status)
+        );
+        setBlockErrors((previous) =>
+            previous.map((error, itemIndex) => itemIndex === index ? "" : error)
+        );
+        setBlockWarnings((previous) =>
+            previous.map((warning, itemIndex) => itemIndex === index ? "" : warning)
+        );
+        try {
+            const { data } = await axios.post("/admin/tests/import-block", {
+                testType: "reading",
+                partIndex: index + 1,
+                passageText: source.passageText,
+                questionsText: source.questionsText,
+                answersText: passages[index]?.answerSourceText || "",
+            });
+            setPassages((previous) =>
+                previous.map((passage, itemIndex) => {
+                    if (itemIndex !== index) return passage;
+                    const questions = syncQuestions(data.questionsHtml).map((question, questionIndex) => ({
+                        ...question,
+                        value: data.answers?.[questionIndex]?.value || "",
+                    }));
+                    return {
+                        ...passage,
+                        readingText: plainTextToEditorHtml(data.passageText),
+                        testText: data.questionsHtml,
+                        sourcePassageText: data.passageText,
+                        sourceQuestionsText: data.questionsHtml,
+                        questions,
+                    };
+                })
+            );
+            setNeedsAnswerNumbers((previous) =>
+                previous.map((numbers, itemIndex) =>
+                    itemIndex === index ? data.needsAnswerNumbers || [] : numbers
+                )
+            );
+            setQuestionNumbersByPassage((previous) =>
+                previous.map((numbers, itemIndex) =>
+                    itemIndex === index ? data.questionNumbers || [] : numbers
+                )
+            );
+            setBlockStatuses((previous) =>
+                previous.map((status, itemIndex) => itemIndex === index ? "Done" : status)
+            );
+            setBlockWarnings((previous) =>
+                previous.map((warning, itemIndex) =>
+                    itemIndex === index ? (data.warnings || []).join(" ") : warning
+                )
+            );
+            return true;
+        } catch (error) {
+            const message =
+                error.response?.data?.message ||
+                error.response?.data?.error ||
+                error.message ||
+                "AI import failed.";
+            setBlockErrors((previous) =>
+                previous.map((item, itemIndex) => itemIndex === index ? message : item)
+            );
+            setBlockStatuses((previous) =>
+                previous.map((status, itemIndex) => itemIndex === index ? "Error" : status)
+            );
+            setBlockWarnings((previous) =>
+                previous.map((warning, itemIndex) => itemIndex === index ? "" : warning)
+            );
+            return false;
+        }
+    };
+
+    const importAllPassages = async () => {
+        const readyIndices = passages
+            .map((_, index) => index)
+            .filter((index) => {
+                const source = getPassageSource(index);
+                return source.passageText.trim() && source.questionsText.trim();
+            });
+        let nextIndex = 0;
+        await Promise.all(
+            Array.from({ length: Math.min(3, readyIndices.length) }, async () => {
+                while (nextIndex < readyIndices.length) {
+                    const index = readyIndices[nextIndex];
+                    nextIndex += 1;
+                    await processPassage(index);
+                }
+            })
+        );
+    };
+
+    const handlePassageEditorInput = () => {
+        const readingText = editorRef.current?.innerHTML || "";
+        const testText = questionEditorRef.current?.innerHTML || "";
+        const sourcePassageText =
+            editorRef.current?.innerText ?? editorRef.current?.textContent ?? "";
+        const sourceQuestionsText =
+            questionEditorRef.current?.innerText ?? questionEditorRef.current?.textContent ?? "";
+        setPassages((previous) =>
+            previous.map((passage, index) =>
+                index === activePassage
+                    ? {
+                        ...passage,
+                        readingText,
+                        testText,
+                        sourcePassageText,
+                        sourceQuestionsText,
+                        questions: syncQuestions(testText, passage.questions),
+                    }
+                    : passage
+            )
+        );
+        setBlockStatuses((previous) =>
+            previous.map((status, index) =>
+                index === activePassage
+                    ? sourcePassageText.trim() && sourceQuestionsText.trim() ? "Ready" : "Empty"
+                    : status
+            )
+        );
+        setBlockErrors((previous) =>
+            previous.map((error, index) => index === activePassage ? "" : error)
+        );
+        setBlockWarnings((previous) =>
+            previous.map((warning, index) => index === activePassage ? "" : warning)
+        );
+    };
+
+    const handlePassageTextExtract = (text, target) => {
+        const editorHtml = plainTextToEditorHtml(text);
+        setPassages((previous) =>
+            previous.map((passage, index) =>
+                index !== activePassage
+                    ? passage
+                    : target === "passage"
+                        ? {
+                            ...passage,
+                            readingText: editorHtml,
+                            sourcePassageText: text,
+                        }
+                        : {
+                            ...passage,
+                            testText: editorHtml,
+                            sourceQuestionsText: text,
+                        }
+            )
+        );
+        setBlockStatuses((previous) =>
+            previous.map((status, index) =>
+                index === activePassage
+                    ? (target === "passage"
+                        ? Boolean(text.trim() && getPassageSource(index).questionsText.trim())
+                        : Boolean(getPassageSource(index).passageText.trim() && text.trim()))
+                        ? "Ready"
+                        : "Empty"
+                    : status
+            )
+        );
+        setBlockErrors((previous) =>
+            previous.map((error, index) => index === activePassage ? "" : error)
+        );
+        setBlockWarnings((previous) =>
+            previous.map((warning, index) => index === activePassage ? "" : warning)
+        );
     };
 
     const handleAiFileImport = (json, passedWarnings = []) => {
@@ -1035,10 +1265,24 @@ export default function CreateReadingTest() {
             copy[activePassage] = {
                 ...existing,
                 testText: updatedHtml,
+                sourceQuestionsText:
+                    questionEditorRef.current?.innerText ??
+                    questionEditorRef.current?.textContent ??
+                    "",
                 questions,
             };
             return copy;
         });
+        const source = getPassageSource(activePassage);
+        setBlockStatuses((previous) =>
+            previous.map((status, index) =>
+                index === activePassage
+                    ? source.passageText.trim() && source.questionsText.trim()
+                        ? "Ready"
+                        : "Empty"
+                    : status
+            )
+        );
     };
 
     const handlePassageImageChange = (event) => {
@@ -1171,6 +1415,16 @@ export default function CreateReadingTest() {
 
             return copy;
         });
+        setNeedsAnswerNumbers((previous) =>
+            previous.map((numbers, index) =>
+                index === activePassage
+                    ? numbers.filter((number) => {
+                        const questionIndex = questionNumbersByPassage[index].indexOf(number);
+                        return questionIndex < 0 || !String(nextAnswers[questionIndex] || "").trim();
+                    })
+                    : numbers
+            )
+        );
     };
 
     const copyToken = async (token, key) => {
@@ -1217,6 +1471,30 @@ export default function CreateReadingTest() {
                             >
                                 Passage {i + 1}
                             </button>
+                            <span
+                                className={`block-import-status block-import-status--${blockStatuses[i].toLowerCase()}`}
+                                title={blockErrors[i] || blockWarnings[i] || undefined}
+                            >
+                                {blockStatuses[i]}
+                            </span>
+                            {needsAnswerNumbers[i].length > 0 && (
+                                <span className="block-import-needs-answer">
+                                    Needs answer: {needsAnswerNumbers[i].join(", ")}
+                                </span>
+                            )}
+                            {blockStatuses[i] === "Error" && (
+                                <button
+                                    type="button"
+                                    className="block-import-retry"
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        processPassage(i);
+                                    }}
+                                    disabled={blockStatuses.includes("Processing")}
+                                >
+                                    Retry
+                                </button>
+                            )}
                             {passages.length > 3 && (
                                 <label>
                                     <input
@@ -1264,7 +1542,40 @@ export default function CreateReadingTest() {
                 onTextImport={addImportedQuestions}
                 onFileImport={handleAiFileImport}
                 onRetryReady={registerAiImportRetry}
+                onTextExtract={handlePassageTextExtract}
+                answersText={current.answerSourceText || ""}
+                onAnswersTextChange={(answerSourceText) =>
+                    setPassages((previous) =>
+                        previous.map((passage, index) =>
+                            index === activePassage
+                                ? { ...passage, answerSourceText }
+                                : passage
+                        )
+                    )
+                }
+                onAiImport={() => processPassage(activePassage)}
+                onImportAll={importAllPassages}
+                importAllDisabled={passages.some((_, index) => {
+                    const source = getPassageSource(index);
+                    return !source.passageText.trim() || !source.questionsText.trim();
+                })}
+                aiImportDisabled={
+                    !getPassageSource(activePassage).passageText.trim() ||
+                    !getPassageSource(activePassage).questionsText.trim() ||
+                    blockStatuses.includes("Processing")
+                }
+                isAiImporting={blockStatuses.includes("Processing")}
             />
+            {blockErrors[activePassage] ? (
+                <p className="ai-import-error" role="alert">
+                    {blockErrors[activePassage]}
+                </p>
+            ) : null}
+            {blockWarnings[activePassage] ? (
+                <p className="block-import-warning" role="status">
+                    AI import warning: {blockWarnings[activePassage]}
+                </p>
+            ) : null}
             {pendingAiImport && (
                 <AiImportReview
                     pendingImport={pendingAiImport}
@@ -1326,6 +1637,7 @@ export default function CreateReadingTest() {
                         ref={editorRef}
                         className="reading-editor"
                         contentEditable
+                        onInput={handlePassageEditorInput}
                         onMouseUp={handleSelect}
                         onKeyDown={handleKeyDown}
                     />
@@ -1338,6 +1650,7 @@ export default function CreateReadingTest() {
                         ref={questionEditorRef}
                         className="question-editor"
                         contentEditable
+                        onInput={handlePassageEditorInput}
                         onMouseUp={handleSelect}
                         onKeyDown={handleKeyDown}
                     />

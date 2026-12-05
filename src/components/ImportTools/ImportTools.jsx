@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import axios from "../../Api/Axios";
 import {
     parseAnswerKey,
@@ -18,16 +18,25 @@ const getErrorMessage = (error) => {
     );
 };
 
-function ImportTools({ module, onTextImport, onFileImport, onRetryReady }) {
+function ImportTools({
+    module,
+    onTextImport,
+    onTextExtract,
+    answersText = "",
+    onAnswersTextChange,
+    onAiImport,
+    onImportAll,
+    aiImportDisabled = false,
+    importAllDisabled = false,
+    isAiImporting = false,
+}) {
     const [showBulkImport, setShowBulkImport] = useState(false);
     const [bulkQuestionText, setBulkQuestionText] = useState("");
     const [bulkAnswerText, setBulkAnswerText] = useState("");
-    const [isAiImporting, setIsAiImporting] = useState(false);
+    const [isExtracting, setIsExtracting] = useState(false);
     const [aiImportError, setAiImportError] = useState("");
-    const [diagnostics, setDiagnostics] = useState(null);
-    const [diagnosticsCopied, setDiagnosticsCopied] = useState(false);
-    const aiFileInputRef = useRef(null);
-    const lastAiFileRef = useRef(null);
+    const [extractTarget, setExtractTarget] = useState("passage");
+    const fileInputRef = useRef(null);
 
     const importedQuestions = parseQuestionText(bulkQuestionText);
     const importedAnswers = parseAnswerKey(bulkAnswerText);
@@ -39,98 +48,44 @@ function ImportTools({ module, onTextImport, onFileImport, onRetryReady }) {
         setShowBulkImport(false);
     };
 
-    const processAiFile = useCallback(async (file) => {
+    const processTextFile = async (file) => {
         if (!file) return;
 
         setAiImportError("");
-        setDiagnostics(null);
-        setDiagnosticsCopied(false);
         const extension = file.name.split(".").pop()?.toLowerCase();
-        if (
-            ![
-                "docx",
-                "pdf",
-                "png",
-                "jpg",
-                "jpeg",
-                "html",
-                "htm",
-                "txt",
-                "md",
-            ].includes(extension)
-        ) {
+        if (!["docx", "pdf", "txt"].includes(extension)) {
             setAiImportError(
-                "Faqat .docx, .pdf, .png, .jpg, .html, .htm, .txt yoki .md fayl yuklang."
+                "Faqat .docx, .pdf yoki .txt fayl yuklang."
             );
             return;
         }
 
-        setIsAiImporting(true);
+        setIsExtracting(true);
         try {
             const formData = new FormData();
             formData.append("file", file);
-            formData.append("module", module);
             const response = await axios.post(
-                "/admin/tests/import-file",
+                "/admin/tests/extract-text",
                 formData,
-                { timeout: 240000 }
+                { timeout: 120000 }
             );
-            setDiagnostics(response.data?.diagnostics || null);
-            const warnings = Array.isArray(response.data?.warnings)
-                ? response.data.warnings
-                : [];
-            await onFileImport(response.data, warnings);
+            const text = response.data?.text;
+            if (typeof text !== "string" || !text.trim()) {
+                throw new Error("Fayldan foydalanish mumkin bo'lgan matn topilmadi.");
+            }
+            onTextExtract(text, extractTarget);
         } catch (error) {
             setAiImportError(getErrorMessage(error));
         } finally {
-            setIsAiImporting(false);
+            setIsExtracting(false);
         }
-    }, [module, onFileImport]);
-
-    const handleAiFileImport = async (event) => {
-        const file = event.target.files?.[0];
-        if (!file) return;
-        lastAiFileRef.current = file;
-        await processAiFile(file);
-        event.target.value = "";
     };
 
-    const retryAiImport = useCallback(() => {
-        if (isAiImporting) return;
-        if (lastAiFileRef.current) {
-            return processAiFile(lastAiFileRef.current);
-        }
-        aiFileInputRef.current?.click();
-    }, [isAiImporting, processAiFile]);
-
-    useEffect(() => {
-        if (!onRetryReady) return undefined;
-        onRetryReady(retryAiImport);
-        return () => onRetryReady(null);
-    }, [onRetryReady, retryAiImport]);
-
-    const handleCopyDiagnostics = async () => {
-        if (!diagnostics) return;
-        const diagnosticsJson = JSON.stringify(diagnostics, null, 2);
-        try {
-            if (navigator.clipboard?.writeText) {
-                await navigator.clipboard.writeText(diagnosticsJson);
-            } else {
-                const textarea = document.createElement("textarea");
-                textarea.value = diagnosticsJson;
-                textarea.setAttribute("readonly", "");
-                textarea.style.position = "fixed";
-                textarea.style.opacity = "0";
-                document.body.appendChild(textarea);
-                textarea.select();
-                const copied = document.execCommand("copy");
-                document.body.removeChild(textarea);
-                if (!copied) throw new Error("Clipboard copy failed.");
-            }
-            setDiagnosticsCopied(true);
-        } catch (_error) {
-            setAiImportError("Debug ma'lumotlarini nusxalab bo'lmadi.");
-        }
+    const handleTextFileImport = async (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        await processTextFile(file);
+        event.target.value = "";
     };
 
     return (
@@ -147,22 +102,53 @@ function ImportTools({ module, onTextImport, onFileImport, onRetryReady }) {
                 <button
                     className="bulk-import-submit ai-import-button"
                     type="button"
-                    disabled={isAiImporting}
-                    onClick={() => aiFileInputRef.current?.click()}
+                    disabled={aiImportDisabled || isAiImporting}
+                    onClick={onAiImport}
                 >
-                    {isAiImporting ? "AI import qilmoqda..." : "Faylni yuklash (AI)"}
+                    {isAiImporting ? "AI import qilmoqda..." : "AI import"}
+                </button>
+                <button
+                    className="bulk-import-submit"
+                    type="button"
+                    disabled={isAiImporting || importAllDisabled}
+                    onClick={onImportAll}
+                >
+                    Import all {module === "reading" ? "passages" : "parts"}
+                </button>
+                <label className="text-extract-select">
+                    Fayldan matnni:
+                    <select
+                        value={extractTarget}
+                        onChange={(event) => setExtractTarget(event.target.value)}
+                    >
+                        <option value="passage">{module === "reading" ? "Passage" : "Transcript"} ga</option>
+                        <option value="questions">Questions ga</option>
+                    </select>
+                </label>
+                <button
+                    className="bulk-import-submit text-extract-button"
+                    type="button"
+                    disabled={isExtracting}
+                    onClick={() => fileInputRef.current?.click()}
+                >
+                    {isExtracting ? "Matn chiqarilmoqda..." : "Matnni fayldan chiqarish"}
                 </button>
                 <input
-                    ref={aiFileInputRef}
+                    ref={fileInputRef}
                     className="ai-import-file-input"
                     type="file"
-                    accept=".docx,.pdf,.png,.jpg,.jpeg,.html,.htm,.txt,.md"
-                    onChange={handleAiFileImport}
+                    accept=".docx,.pdf,.txt"
+                    onChange={handleTextFileImport}
                 />
             </div>
             {isAiImporting && (
                 <p className="ai-import-status" role="status">
-                    Fayl AI orqali tahlil qilinmoqda. Bu 4 daqiqagacha vaqt olishi mumkin.
+                    Joriy passage/part alohida AI orqali qayta ishlanmoqda.
+                </p>
+            )}
+            {isExtracting && (
+                <p className="ai-import-status" role="status">
+                    Fayl matni ajratilmoqda. Fayl AI xizmatiga yuborilmaydi.
                 </p>
             )}
             {aiImportError && (
@@ -170,18 +156,16 @@ function ImportTools({ module, onTextImport, onFileImport, onRetryReady }) {
                     {aiImportError}
                 </p>
             )}
-            {diagnostics && (
-                <details className="ai-import-debug">
-                    <summary>Debug</summary>
-                    <button
-                        className="ai-import-debug-copy"
-                        type="button"
-                        onClick={handleCopyDiagnostics}
-                    >
-                        {diagnosticsCopied ? "Nusxalandi" : "Copy JSON"}
-                    </button>
-                    <pre>{JSON.stringify(diagnostics, null, 2)}</pre>
-                </details>
+            {onAnswersTextChange && (
+                <label className="import-answer-key">
+                    Answer key (optional)
+                    <textarea
+                        rows={2}
+                        value={answersText}
+                        onChange={(event) => onAnswersTextChange(event.target.value)}
+                        placeholder="1. A, 2. C ..."
+                    />
+                </label>
             )}
             {showBulkImport && (
                 <div className="bulk-import-content">

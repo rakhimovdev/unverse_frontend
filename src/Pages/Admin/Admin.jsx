@@ -4,6 +4,7 @@ import AdminAnalyticsPanel from "./AdminAnalyticsPanel";
 import AdminProPanel from "./AdminProPanel";
 import AdminResultsPanel from "./AdminResultsPanel";
 import AdminMockUsersPanel from "./AdminMockUsersPanel";
+import { useAuth } from "../../context/AuthContext";
 import "./Admin.css";
 
 const READING_ACADEMIC_TABLE = [
@@ -65,8 +66,8 @@ const getBandScore = (rawScore, table) => {
 };
 
 function Admin() {
-    const token = localStorage.getItem("token");
-    const role = localStorage.getItem("role");
+    const { token, user } = useAuth();
+    const role = user?.role;
 
     const [teachers, setTeachers] = useState([]);
     const [slots, setSlots] = useState([]);
