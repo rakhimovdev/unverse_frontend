@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import axios from "../../Api/Axios";
+import FullscreenButton from "../../components/student-test/FullscreenButton";
 import { getBackendAssetURL } from "../../config";
 import { createAttemptKey } from "../../utils/resultAttempt";
 import "./App.css";
@@ -24,6 +25,7 @@ function Index() {
     const [saving, setSaving] = useState(false);
     const [timeLeft, setTimeLeft] = useState(60 * 60);
     const startedAtRef = useRef(new Date());
+    const pageRef = useRef(null);
     const mockExamLoadedRef = useRef(false);
     const submitInProgressRef = useRef(false);
 
@@ -281,13 +283,18 @@ function Index() {
     };
 
     return (
-        <div className="writing-test-page">
+        <div className="writing-test-page" ref={pageRef}>
             <div className="writing-test-header">
                 <div>
                     <p className="writing-test-eyebrow">IELTS Writing</p>
                     <h1>Writing Test</h1>
                 </div>
                 <div className="writing-test-meta">
+                    <FullscreenButton
+                        targetRef={pageRef}
+                        className="writing-test-fullscreen"
+                        onError={setError}
+                    />
                     <div
                         className={`writing-test-timer ${timeLeft === 0 ? "is-done" : ""
                             }`}

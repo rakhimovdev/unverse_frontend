@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams, Link } from "react-router-dom";
 import axios from "../../Api/Axios";
 import TestCompletionScreen from "../../components/results/TestCompletionScreen";
 import ResolvingPrompt from "../../components/results/ResolvingPrompt";
+import FullscreenButton from "../../components/student-test/FullscreenButton";
 import HighlightPopover from "../../components/student-test/HighlightPopover";
 import StudentTestNavigation from "../../components/student-test/StudentTestNavigation";
 import TestSettings from "../../components/student-test/TestSettings";
@@ -12,7 +13,6 @@ import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
 import { createAttemptKey } from "../../utils/resultAttempt";
 import { resolveListeningAudioURL } from "../../utils/audioUrls";
 import {
-    formatWordLimit,
     getDisabledMatchingOptions,
     parseExtendedQuestionToken,
     parseWordLimit,
@@ -407,20 +407,20 @@ function ListeningTest() {
     const [audioLoadError, setAudioLoadError] = useState("");
     const audioRef = useRef(null);
     const audioFailedRef = useRef(false);
-    const audioPendingStartRef = useRef(false);
     const testWrapperRef = useRef(null);
     const lastAudioTimeRef = useRef(0);
     const [secondsLeft, setSecondsLeft] = useState(1800);
     const [readSeconds, setReadSeconds] = useState(30);
     const [reviewSeconds, setReviewSeconds] = useState(120);
-    const [listeningStage, setListeningStage] = useState("reading");
     const [playedParts, setPlayedParts] = useState([]);
-    const [unlockedPart, setUnlockedPart] = useState(0);
+    const [audioPart, setAudioPart] = useState(0);
+    const [audioPlayingPart, setAudioPlayingPart] = useState(null);
+    const [pendingStartPart, setPendingStartPart] = useState(null);
+    const [inReview, setInReview] = useState(false);
     const [testHidden, setTestHidden] = useState(false);
     const [fontSize, setFontSize] = useState("m");
     const [background, setBackground] = useState("white");
     const [mobilePane, setMobilePane] = useState("questions");
-    const [isFullscreen, setIsFullscreen] = useState(false);
     const isSubmittingRef = useRef(false);
     const [listeningHighlights, setListeningHighlights] = useState([]);
     const mockExamLoadedRef = useRef(false);
@@ -525,13 +525,7 @@ function ListeningTest() {
                 setActivePart(restoredActivePart);
                 setActiveQuestion(Number.isInteger(draft?.activeQuestion) ? draft.activeQuestion : 0);
                 setPlayedParts(restoredPlayedParts);
-                setUnlockedPart(
-                    Math.min(
-                        incomingParts.length - 1,
-                        Math.max(Number.isInteger(draft?.unlockedPart) ? draft.unlockedPart : 0,
-                            draft?.listeningStage === "audio" ? restoredActivePart + 1 : 0)
-                    )
-                );
+                setAudioPart(restoredActivePart);
                 setSecondsLeft(
                     isMockExam
                         ? sectionData.remainingSeconds
@@ -541,12 +535,12 @@ function ListeningTest() {
                 );
                 setReadSeconds(mode === "resolving" ? 0 : 30);
                 setReviewSeconds(Number.isInteger(draft?.reviewSeconds) ? draft.reviewSeconds : 120);
-                const restoredStage = draft?.listeningStage === "audio"
-                    ? (restoredActivePart === incomingParts.length - 1 ? "review" : "between")
-                    : ["reading", "ready", "between", "review"].includes(draft?.listeningStage)
-                        ? draft.listeningStage
-                        : "reading";
-                setListeningStage(mode === "resolving" ? "ready" : restoredStage);
+                setInReview(
+                    mode !== "resolving" &&
+                        (draft?.listeningStage === "review" ||
+                            (draft?.listeningStage === "audio" &&
+                                restoredActivePart === incomingParts.length - 1))
+                );
                 setFontSize(["s", "m", "l"].includes(draft?.fontSize) ? draft.fontSize : "m");
                 setBackground(["white", "yellow", "dark"].includes(draft?.background) ? draft.background : "white");
                 mockExamLoadedRef.current = true;
@@ -593,13 +587,20 @@ function ListeningTest() {
                 playedParts,
                 activePart,
                 activeQuestion,
-                unlockedPart,
-                listeningStage,
+                listeningStage: inReview
+                    ? "review"
+                    : audioPlayingPart !== null
+                        ? "audio"
+                        : playedParts[activePart]
+                            ? "between"
+                            : readSeconds > 0
+                                ? "reading"
+                                : "ready",
                 fontSize,
                 background,
             })
         );
-    }, [test, id, mode, userAnswers, reviewFlags, secondsLeft, reviewSeconds, listeningHighlights, playedParts, activePart, activeQuestion, unlockedPart, listeningStage, fontSize, background]);
+    }, [test, id, mode, userAnswers, reviewFlags, secondsLeft, reviewSeconds, listeningHighlights, playedParts, activePart, activeQuestion, inReview, audioPlayingPart, readSeconds, fontSize, background]);
 
     useEffect(() => {
         const transcript = transcriptContentRef.current;
@@ -684,13 +685,15 @@ function ListeningTest() {
     };
 
     const navigateToQuestion = (partIndex, questionIndex) => {
-        if (partIndex > unlockedPart || (listeningStage === "audio" && partIndex !== activePart)) return;
-        const isReviewing = listeningStage === "review";
         setActivePart(partIndex);
         setActiveQuestion(questionIndex);
-        if (partIndex !== activePart && !isReviewing) {
-            setListeningStage(playedParts[partIndex] ? "between" : "reading");
-            if (!playedParts[partIndex]) setReadSeconds(30);
+        if (
+            partIndex !== activePart &&
+            !inReview &&
+            !playedParts[partIndex] &&
+            audioPlayingPart === null
+        ) {
+            setReadSeconds(30);
         }
     };
 
@@ -710,81 +713,78 @@ function ListeningTest() {
     };
 
     const selectPart = (partIndex) => {
-        if (partIndex > unlockedPart || listeningStage === "audio") return;
         setActivePart(partIndex);
         setActiveQuestion(0);
-        if (listeningStage === "review") {
-            return;
-        }
-        if (playedParts[partIndex]) {
-            setListeningStage("between");
-        } else {
+        if (!inReview && !playedParts[partIndex] && audioPlayingPart === null) {
             setReadSeconds(30);
-            setListeningStage("reading");
         }
     };
 
     const handleAudioLoadError = () => {
         audioFailedRef.current = true;
         setAudioLoadError("Listening audio could not be loaded. Check your connection and try again.");
-        if (audioPendingStartRef.current) {
-            audioPendingStartRef.current = false;
-            setPlayedParts((previous) =>
-                previous.map((played, index) => index === activePart ? false : played)
-            );
-        }
-        setListeningStage((stage) => stage === "audio" ? "ready" : stage);
+        setPendingStartPart(null);
+        setPlayedParts((previous) =>
+            previous.map((played, index) => index === audioPart ? false : played)
+        );
+        setAudioPlayingPart(null);
     };
 
     const retryAudioLoad = () => {
         const audio = audioRef.current;
-        if (!audio || playedParts[activePart]) return;
+        if (!audio || playedParts[audioPart]) return;
         audioFailedRef.current = false;
         audio.pause();
         audio.currentTime = 0;
         audio.load();
     };
 
-    const startCurrentAudio = async () => {
+    const startCurrentAudio = () => {
         if (
             !audioRef.current ||
-            listeningStage !== "ready" ||
+            inReview ||
             playedParts[activePart] ||
+            audioPlayingPart !== null ||
             audioLoadError
         ) return;
         audioFailedRef.current = false;
-        audioPendingStartRef.current = true;
-        setPlayedParts((previous) => previous.map((played, index) => index === activePart || played));
-        setListeningStage("audio");
         lastAudioTimeRef.current = 0;
-        try {
-            await audioRef.current.play();
-        } catch {
-            audioPendingStartRef.current = false;
-            setPlayedParts((previous) => previous.map((played, index) => index === activePart ? false : played));
-            setListeningStage("ready");
-            setAudioLoadError("Listening audio could not be started. Check your connection and retry.");
-        }
+        setAudioPart(activePart);
+        setPendingStartPart(activePart);
     };
 
+    useEffect(() => {
+        if (pendingStartPart === null) return undefined;
+        const audio = audioRef.current;
+        if (!audio) return undefined;
+        let cancelled = false;
+        audio.play().catch(() => {
+            if (cancelled) return;
+            setPendingStartPart(null);
+            setAudioLoadError("Listening audio could not be started. Check your connection and retry.");
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [pendingStartPart]);
+
     const handlePartAudioEnded = () => {
-        setPlayedParts((previous) => previous.map((played, index) => index === activePart || played));
-        if (activePart === parts.length - 1) {
-            setListeningStage("review");
+        setPlayedParts((previous) =>
+            previous.map((played, index) => index === audioPart || played)
+        );
+        setAudioPlayingPart(null);
+        if (inReview) return;
+        if (audioPart === parts.length - 1) {
+            setInReview(true);
             setReviewSeconds(120);
-        } else {
-            setListeningStage("between");
-            setUnlockedPart((current) => Math.max(current, activePart + 1));
         }
     };
 
     const continueToNextPart = () => {
         if (activePart >= parts.length - 1) return;
-        const nextPart = activePart + 1;
-        setActivePart(nextPart);
+        setActivePart(activePart + 1);
         setActiveQuestion(0);
         setReadSeconds(30);
-        setListeningStage("reading");
     };
 
     const formatCountdown = (seconds) =>
@@ -887,7 +887,7 @@ function ListeningTest() {
     );
     useAutoSubmitAtZero(
         reviewSeconds,
-        listeningStage === "review" && mode !== "resolving" && !results && !savingScore,
+        inReview && mode !== "resolving" && !results && !savingScore,
         handleSubmit
     );
 
@@ -900,34 +900,26 @@ function ListeningTest() {
     }, [mode, results, test]);
 
     useEffect(() => {
-        if (!test || listeningStage !== "reading" || readSeconds <= 0) return undefined;
+        if (
+            !test ||
+            inReview ||
+            readSeconds <= 0 ||
+            playedParts[activePart] ||
+            audioPlayingPart === activePart
+        ) return undefined;
         const timer = window.setInterval(() => {
             setReadSeconds((seconds) => Math.max(0, seconds - 1));
         }, 1000);
         return () => window.clearInterval(timer);
-    }, [test, listeningStage, readSeconds]);
+    }, [test, inReview, readSeconds, playedParts, activePart, audioPlayingPart]);
 
     useEffect(() => {
-        if (listeningStage === "reading" && readSeconds === 0) {
-            setListeningStage("ready");
-        }
-    }, [listeningStage, readSeconds]);
-
-    useEffect(() => {
-        if (listeningStage !== "review" || reviewSeconds <= 0) return undefined;
+        if (!inReview || reviewSeconds <= 0) return undefined;
         const timer = window.setInterval(() => {
             setReviewSeconds((seconds) => Math.max(0, seconds - 1));
         }, 1000);
         return () => window.clearInterval(timer);
-    }, [listeningStage, reviewSeconds]);
-
-    useEffect(() => {
-        const handleFullscreenChange = () => {
-            setIsFullscreen(document.fullscreenElement === testWrapperRef.current);
-        };
-        document.addEventListener("fullscreenchange", handleFullscreenChange);
-        return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
-    }, []);
+    }, [inReview, reviewSeconds]);
 
     useEffect(() => {
         if (activePart < 0 || !questionsContentRef.current) return;
@@ -1080,11 +1072,6 @@ function ListeningTest() {
             if (parsed.kind === "input") {
                 return (
                     <span key={key} className="answer-inline question-completion-gap">
-                        {formatWordLimit(parsed) ? (
-                            <small className="question-word-limit">
-                                {formatWordLimit(parsed)}
-                            </small>
-                        ) : null}
                         <input
                             type="text"
                             aria-label={`Answer for question ${questionNumber}`}
@@ -1272,13 +1259,24 @@ function ListeningTest() {
     const partQuestions = activePartData?.questions || [];
     const partAnswers = userAnswers[activePart] || [];
     const partResults = results?.[activePart] || [];
-    const audioUrl = activePartData?.audioUrl || test?.audioUrl;
-    const audioPath = activePartData?.audioPath || test?.audioPath;
+    const audioPartData = parts[audioPart];
+    const audioUrl = audioPartData?.audioUrl || test?.audioUrl;
+    const audioPath = audioPartData?.audioPath || test?.audioPath;
+    const activePartPlayed = Boolean(playedParts[activePart]);
+    const activePartStage = inReview
+        ? "review"
+        : audioPlayingPart === activePart
+            ? "audio"
+            : activePartPlayed
+                ? "played"
+                : readSeconds > 0
+                    ? "reading"
+                    : "ready";
     const audioSrc = resolveListeningAudioURL({
         audioUrl,
         audioPath,
         testId: test?._id || id,
-        partIndex: activePart
+        partIndex: audioPart
     });
     const audioMimeHint = audioUrl || audioPath || audioSrc;
     const totalAudioLabel = mode === "resolving"
@@ -1308,16 +1306,9 @@ function ListeningTest() {
         };
     }, [scoreSummary, test, mode]);
 
-    useEffect(() => {
-        if (!audioRef.current) return;
-        const audio = audioRef.current;
-
-        return () => {
-            audioPendingStartRef.current = false;
-            audio.pause();
-            audio.currentTime = 0;
-        };
-    }, [activePart, audioSrc, test]);
+    useEffect(() => () => {
+        audioRef.current?.pause();
+    }, []);
 
     if (error) return <p style={{ color: "var(--u-danger)" }}>{error}</p>;
     if (!test) return <p>Loading test...</p>;
@@ -1348,21 +1339,12 @@ function ListeningTest() {
                     >
                         {testHidden ? "Resume test" : "Hide"}
                     </button>
-                    <button
-                        type="button"
+                    <FullscreenButton
+                        targetRef={testWrapperRef}
                         className="listening-test-button"
-                        onClick={async () => {
-                            try {
-                                if (document.fullscreenElement) await document.exitFullscreen();
-                                else await testWrapperRef.current?.requestFullscreen?.();
-                            } catch (fullscreenError) {
-                                setScoreSaveError(fullscreenError.message || "Fullscreen is unavailable.");
-                            }
-                        }}
-                        aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-                    >
-                        {isFullscreen ? "Exit full screen" : "Full screen"}
-                    </button>
+                        variant="text"
+                        onError={setScoreSaveError}
+                    />
                     {!isMockExam ? (
                         <Link to="/listening" className="menu-item">
                             All IELTS Listening Tests
@@ -1371,39 +1353,22 @@ function ListeningTest() {
                 </div>
             </header>
 
-            {parts.length > 1 && (
-                <div className="listening-part-tabs">
-                    {parts.map((_, i) => (
-                        <button
-                            key={`part-tab-${i}`}
-                            type="button"
-                            className={activePart === i ? "active" : ""}
-                            onClick={() => selectPart(i)}
-                            disabled={i > unlockedPart || listeningStage === "audio"}
-                            aria-current={activePart === i ? "step" : undefined}
-                        >
-                            Part {i + 1}
-                        </button>
-                    ))}
-                </div>
-            )}
-
             <div className="media-section">
                 <div className="listening-audio-stage" aria-live="polite">
                     <audio
-                        key={`${activePart}-${audioSrc || "no-audio"}`}
+                        key={`${audioPart}-${audioSrc || "no-audio"}`}
                         ref={audioRef}
                         controls={false}
                         preload="auto"
                         onPlay={() => {
+                            setPendingStartPart(null);
                             if (audioFailedRef.current) {
                                 audioRef.current?.pause();
                                 return;
                             }
-                            audioPendingStartRef.current = false;
                             setAudioLoadError("");
-                            setPlayedParts((previous) => previous.map((played, index) => index === activePart || played));
-                            setListeningStage("audio");
+                            setPlayedParts((previous) => previous.map((played, index) => index === audioPart || played));
+                            setAudioPlayingPart(audioPart);
                         }}
                         onCanPlay={() => {
                             audioFailedRef.current = false;
@@ -1422,14 +1387,14 @@ function ListeningTest() {
                             if (
                                 audioRef.current === event.currentTarget &&
                                 !audioFailedRef.current &&
-                                listeningStage === "audio" &&
+                                audioPlayingPart !== null &&
                                 !isSubmittingRef.current &&
                                 !audioRef.current?.ended
                             ) {
                                 audioRef.current?.play().catch(() => {
                                     audioFailedRef.current = true;
                                     setAudioLoadError("Listening audio could not be resumed. Check your connection.");
-                                    setListeningStage("ready");
+                                    setAudioPlayingPart(null);
                                 });
                             }
                         }}
@@ -1448,32 +1413,37 @@ function ListeningTest() {
                                 className="listening-test-button"
                                 type="button"
                                 onClick={retryAudioLoad}
-                                disabled={playedParts[activePart]}
+                                disabled={playedParts[audioPart]}
                             >
                                 Retry loading audio
                             </button>
                         </div>
                     ) : null}
-                    {listeningStage === "reading" ? (
+                    {audioPlayingPart !== null && audioPlayingPart !== activePart ? (
+                        <p role="status">
+                            Part {audioPlayingPart + 1} audio is playing. It keeps playing while you view Part {activePart + 1}.
+                        </p>
+                    ) : null}
+                    {activePartStage === "reading" ? (
                         <p role="status">Read the questions for Part {activePart + 1}. Audio starts in {readSeconds} seconds.</p>
                     ) : null}
-                    {listeningStage === "ready" ? (
+                    {activePartStage === "ready" ? (
                         <button
                             className="listening-test-button listening-test-button--primary"
                             type="button"
                             onClick={startCurrentAudio}
-                            disabled={playedParts[activePart] || Boolean(audioLoadError)}
+                            disabled={playedParts[activePart] || audioPlayingPart !== null || Boolean(audioLoadError)}
                         >
                             Start Part {activePart + 1} audio
                         </button>
                     ) : null}
-                    {listeningStage === "audio" ? <p role="status">Part {activePart + 1} audio is playing. It cannot be paused or replayed.</p> : null}
-                    {listeningStage === "between" && activePart < parts.length - 1 ? (
+                    {activePartStage === "audio" ? <p role="status">Part {activePart + 1} audio is playing. It cannot be paused or replayed.</p> : null}
+                    {activePartStage === "played" && activePart < parts.length - 1 ? (
                         <button className="listening-test-button listening-test-button--primary" type="button" onClick={continueToNextPart}>
                             Continue to Part {activePart + 2}
                         </button>
                     ) : null}
-                    {listeningStage === "review" ? (
+                    {activePartStage === "review" ? (
                         <p className="listening-review-timer" role="status">
                             Review your answers: {formatCountdown(reviewSeconds)}
                         </p>
@@ -1631,11 +1601,13 @@ function ListeningTest() {
                             onToggleReview={toggleReviewFlag}
                             onMoveQuestion={moveQuestion}
                         />
-                        <div className="listening-bottom-actions">
-                            <button className="submit-btn" onClick={handleSubmit} disabled={savingScore}>
-                                {savingScore ? "Saving..." : "Submit answers"}
-                            </button>
-                        </div>
+                        {activePart === parts.length - 1 ? (
+                            <div className="listening-bottom-actions">
+                                <button className="submit-btn" onClick={handleSubmit} disabled={savingScore}>
+                                    {savingScore ? "Saving..." : "Submit answers"}
+                                </button>
+                            </div>
+                        ) : null}
                         {scoreSaveError ? (
                             <p role="alert" style={{ color: "var(--u-danger)" }}>
                                 {scoreSaveError}

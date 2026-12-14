@@ -203,9 +203,9 @@
 .reading-half {
     position: relative;
     overflow: auto;
-    padding: 20px;
-    font-size: 16px;
-    line-height: 1.75;
+    padding: 16px;
+    font-size: 14px;
+    line-height: 1.65;
     white-space: pre-wrap;
     -webkit-user-select: text !important;
     user-select: text !important;
@@ -213,17 +213,17 @@
 
 .test-font-s .reading-half,
 .test-font-s .question-content {
-    font-size: 14px;
+    font-size: 13px;
 }
 
 .test-font-m .reading-half,
 .test-font-m .question-content {
-    font-size: 16px;
+    font-size: 14px;
 }
 
 .test-font-l .reading-half,
 .test-font-l .question-content {
-    font-size: 19px;
+    font-size: 17px;
 }
 
 .test-background-white .reading-half,
@@ -359,12 +359,13 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 18px;
+    padding: 16px;
 }
 
 .question-content {
     min-height: 100%;
-    line-height: 1.75;
+    font-size: 14px;
+    line-height: 1.65;
     -webkit-user-select: text !important;
     user-select: text !important;
     animation: part-enter 220ms ease both;
@@ -852,6 +853,15 @@
     background: var(--u-bg);
     border: 0;
     border-radius: 0;
+}
+
+/* Full screen shows only the test surface: no test name or branding. */
+.readingform-blue:fullscreen .reading-header__title {
+    display: none;
+}
+
+.readingform-blue:fullscreen .reading-header {
+    justify-content: flex-end;
 }
 
 @keyframes timer-tick {

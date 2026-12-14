@@ -18,6 +18,24 @@
     margin-bottom: 16px;
 }
 
+/* Full screen shows only the test surface: no test name, timer caption or
+   navigation links that would pull the user's attention away from the test. */
+.listeningform:fullscreen {
+    width: 100%;
+    height: 100vh;
+    max-height: 100vh;
+    margin: 0;
+    padding: 16px;
+    overflow-y: auto;
+    border: 0;
+    border-radius: 0;
+}
+
+.listeningform:fullscreen .listening-header-left h1,
+.listeningform:fullscreen .listening-header-controls .menu-item {
+    display: none;
+}
+
 .listening-header-controls {
     display: flex;
     align-items: center;
@@ -102,28 +120,6 @@
     font-size: 12px;
     color: var(--u-muted);
     font-weight: 600;
-}
-
-.listening-part-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 16px;
-}
-
-.listening-part-tabs button {
-    padding: 6px 12px;
-    border-radius: 10px;
-    border: 1px solid var(--u-border);
-    background: var(--u-tint);
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 600;
-}
-
-.listening-part-tabs button.active {
-    background: var(--u-action-bg);
-    color: var(--u-on-primary);
 }
 
 .media-section {
@@ -316,7 +312,6 @@
 }
 
 .listeningform.is-hidden .media-section,
-.listeningform.is-hidden .listening-part-tabs,
 .listeningform.is-hidden .listening-bottom-bar {
     filter: blur(8px);
     pointer-events: none;

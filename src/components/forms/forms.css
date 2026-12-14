@@ -1,0 +1,154 @@
+/* Shared form primitives. Uses app theme tokens so light/dark mode work automatically. */
+
+:root {
+    --form-control-height: 44px;
+    --form-control-radius: 12px;
+    --form-control-border: rgba(var(--u-primary-rgb), 0.28);
+    --form-control-border-hover: rgba(var(--u-primary-rgb), 0.5);
+    --form-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23536176' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+}
+
+html[data-theme="dark"] {
+    --form-control-border: rgba(var(--u-primary-rgb), 0.32);
+    --form-control-border-hover: rgba(var(--u-primary-rgb), 0.56);
+    --form-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23b2becc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+}
+
+.form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.form-field__label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: var(--u-muted);
+}
+
+.form-field__required {
+    color: var(--u-danger);
+    font-weight: 800;
+}
+
+.form-field__control {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.form-field__hint {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--u-muted);
+}
+
+.form-field__hint--error {
+    color: var(--u-danger);
+    font-weight: 600;
+}
+
+.form-control,
+.form-field input:not([type="checkbox"]):not([type="radio"]),
+.form-field select,
+.form-field textarea {
+    width: 100%;
+    min-width: 0;
+    min-height: var(--form-control-height);
+    padding: 10px 14px;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--u-control-text);
+    background-color: var(--u-control-bg);
+    border: 1px solid var(--form-control-border);
+    border-radius: var(--form-control-radius);
+    box-shadow: 0 1px 2px rgba(var(--u-shadow-rgb), 0.06);
+    appearance: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.form-control:hover,
+.form-field input:not([type="checkbox"]):not([type="radio"]):hover,
+.form-field select:hover,
+.form-field textarea:hover {
+    border-color: var(--form-control-border-hover);
+}
+
+.form-control:focus,
+.form-field input:not([type="checkbox"]):not([type="radio"]):focus,
+.form-field select:focus,
+.form-field textarea:focus {
+    border-color: var(--u-primary);
+    box-shadow: 0 0 0 4px rgba(var(--u-primary-rgb), 0.18);
+}
+
+/* The app sets a global focus-visible outline; force the primary ring here. */
+.form-control:focus-visible,
+.form-field input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+.form-field select:focus-visible,
+.form-field textarea:focus-visible {
+    outline: 2px solid var(--u-primary) !important;
+    outline-offset: 2px;
+    border-color: var(--u-primary);
+    box-shadow: 0 0 0 4px rgba(var(--u-primary-rgb), 0.18);
+}
+
+.form-field textarea,
+.form-control--textarea {
+    min-height: 112px;
+    padding: 12px 14px;
+    line-height: 1.55;
+    resize: vertical;
+}
+
+.form-field select,
+.form-control--select {
+    padding-right: 42px;
+    background-image: var(--form-select-arrow);
+    background-repeat: no-repeat;
+    background-position: right 14px center;
+    background-size: 16px;
+    cursor: pointer;
+}
+
+.form-control::placeholder,
+.form-field input::placeholder,
+.form-field textarea::placeholder {
+    color: var(--u-control-placeholder);
+    opacity: 1;
+}
+
+.form-control:disabled,
+.form-field input:disabled,
+.form-field select:disabled,
+.form-field textarea:disabled {
+    color: var(--u-muted);
+    background-color: var(--u-tint-strong);
+    border-color: var(--form-control-border);
+    cursor: not-allowed;
+    opacity: 0.85;
+}
+
+.form-field input[type="date"],
+.form-field input[type="time"] {
+    cursor: pointer;
+}
+
+.form-field input[type="date"]::-webkit-calendar-picker-indicator,
+.form-field input[type="time"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.65;
+}
+
+.form-field input[type="date"]::-webkit-calendar-picker-indicator:hover,
+.form-field input[type="time"]::-webkit-calendar-picker-indicator:hover {
+    opacity: 1;
+}

@@ -143,7 +143,7 @@ function ImportTools({
             </div>
             {isAiImporting && (
                 <p className="ai-import-status" role="status">
-                    Joriy passage/part alohida AI orqali qayta ishlanmoqda.
+Passage/transcript matni va savollar bir vaqtda AI orqali formatlanmoqda.
                 </p>
             )}
             {isExtracting && (

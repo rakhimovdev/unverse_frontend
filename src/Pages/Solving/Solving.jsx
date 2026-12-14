@@ -12,7 +12,6 @@ import {
 import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
 import ImportTools from "../../components/ImportTools/ImportTools";
 import {
-    formatWordLimit,
     getDisabledMatchingOptions,
     parseExtendedQuestionToken,
     parseWordLimit,
@@ -243,11 +242,6 @@ function Preview({ passage, testName, answers = [], onAnswersChange }) {
                 if (parsed.kind === "input") {
                     return (
                         <span key={key} className="question-completion-gap">
-                            {formatWordLimit(parsed) ? (
-                                <small className="question-word-limit">
-                                    {formatWordLimit(parsed)}
-                                </small>
-                            ) : null}
                             <input
                                 value={answers[currentIndex] || ""}
                                 onChange={(e) => {
@@ -679,6 +673,8 @@ const plainTextToEditorHtml = (value) =>
     String(value || "")
         .replace(/\r\n?/g, "\n")
         .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
         .map((line) => `<p>${escapeEditorText(line)}</p>`)
         .join("");
 

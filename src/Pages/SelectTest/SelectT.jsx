@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from '../../Api/Axios';
+import FormField from '../../components/forms/FormField';
+import { computeLessonSchedule, shiftDateKey } from '../../utils/lessonSchedule';
 import './SelectT.css';
 
 const emptySectionOptions = { reading: [], listening: [], writing: [] };
@@ -9,6 +11,41 @@ const resolveTestLabel = (section, item = {}) => {
     if (section === 'reading') return item.name || 'Reading test';
     if (section === 'listening') return item.title || 'Listening test';
     return item.task1Topic || item.task2Topic || item.topic || 'Writing task';
+};
+
+const ReadingIcon = () => (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M2 4h6a4 4 0 0 1 4 4v12a4 4 0 0 0-4-4H2z" />
+        <path d="M22 4h-6a4 4 0 0 0-4 4v12a4 4 0 0 1 4-4h6z" />
+    </svg>
+);
+
+const ListeningIcon = () => (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+        <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z" />
+        <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+    </svg>
+);
+
+const WritingIcon = () => (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 20h9" />
+        <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" />
+    </svg>
+);
+
+const ClockIcon = () => (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+    </svg>
+);
+
+const sectionMeta = {
+    reading: { label: 'Reading testi', placeholder: 'Reading testini tanlang', Icon: ReadingIcon },
+    listening: { label: 'Listening testi', placeholder: 'Listening testini tanlang', Icon: ListeningIcon },
+    writing: { label: 'Writing testi', placeholder: 'Writing testini tanlang', Icon: WritingIcon },
 };
 
 function SelectT() {
@@ -35,7 +72,12 @@ function SelectT() {
         writingTestId: '',
     });
     const [submitting, setSubmitting] = useState(false);
-    const [message, setMessage] = useState('');
+    const [toast, setToast] = useState(null);
+    const [touched, setTouched] = useState({});
+    const [autoFilled, setAutoFilled] = useState({});
+    const toastId = useRef(0);
+    // A lesson opened from a group is already fixed, so nothing is auto-filled there.
+    const autoFillEnabled = !homeworkContext && !homeworkEditor;
 
     useEffect(() => {
         if (!editingAssignment) return;
@@ -95,6 +137,17 @@ function SelectT() {
         loadSectionOptions();
     }, []);
 
+    useEffect(() => {
+        if (!toast) return undefined;
+        const timer = setTimeout(() => setToast(null), 4000);
+        return () => clearTimeout(timer);
+    }, [toast]);
+
+    const showToast = (text, type) => {
+        toastId.current += 1;
+        setToast({ id: toastId.current, text, type });
+    };
+
     const canSubmit = useMemo(() => {
         return Boolean(
             form.title?.trim() &&
@@ -105,20 +158,81 @@ function SelectT() {
         );
     }, [form]);
 
+    const missingRequirements = useMemo(() => {
+        const missing = [];
+        if (!form.title?.trim()) missing.push('vazifa nomi');
+        if (!homeworkContext && !homeworkEditor && !form.groupId) missing.push('guruh');
+        if (!form.lessonDate) missing.push('dars sanasi');
+        if (!homeworkContext && !homeworkEditor && !form.lessonTime) missing.push('dars vaqti');
+        if (!(form.readingTestId || form.listeningTestId || form.writingTestId)) missing.push('kamida bitta test');
+        return missing;
+    }, [form, homeworkContext, homeworkEditor]);
+
+    const missingHint = missingRequirements.length
+        ? `To'ldirish kerak: ${missingRequirements.join(', ')}.`
+        : '';
+
     const handleChange = (event) => {
         const { name, value } = event.target;
-        setForm((prev) => ({ ...prev, [name]: value }));
+        const nextTouched = { ...touched, [name]: true };
+        const nextAutoFilled = { ...autoFilled, [name]: false };
+        const nextForm = { ...form, [name]: value };
+
+        if (autoFillEnabled) {
+            const group = groups.find((item) => String(item.id) === String(nextForm.groupId));
+
+            if (name === 'groupId' && group) {
+                // New group selected: prefill the lesson/due fields the teacher has not edited.
+                const schedule = computeLessonSchedule(group.day, group.time);
+                ['lessonDate', 'lessonTime', 'dueDate', 'dueTime'].forEach((field) => {
+                    if (!schedule[field] || touched[field]) return;
+                    nextForm[field] = schedule[field];
+                    nextAutoFilled[field] = true;
+                });
+            } else if (name === 'lessonDate') {
+                // Lesson date moved by hand: due date follows, one week later.
+                const schedule = computeLessonSchedule(group?.day, group?.time);
+                const dueTime = schedule.lessonTime || nextForm.lessonTime;
+                if (!nextForm.lessonDate) {
+                    if (!touched.dueDate) {
+                        nextForm.dueDate = '';
+                        nextAutoFilled.dueDate = false;
+                    }
+                    if (!touched.dueTime) {
+                        nextForm.dueTime = '';
+                        nextAutoFilled.dueTime = false;
+                    }
+                } else {
+                    if (!touched.dueDate) {
+                        nextForm.dueDate = shiftDateKey(nextForm.lessonDate, 7);
+                        nextAutoFilled.dueDate = true;
+                    }
+                    if (!touched.dueTime && dueTime) {
+                        nextForm.dueTime = dueTime;
+                        nextAutoFilled.dueTime = true;
+                    }
+                }
+            }
+        }
+
+        setTouched(nextTouched);
+        setAutoFilled(nextAutoFilled);
+        setForm(nextForm);
     };
+
+    const autoBadge = (field) => (
+        autoFilled[field] ? <span className="selectt-auto-badge">avto</span> : null
+    );
 
     const handleSubmit = async (event) => {
         event.preventDefault();
         if (!canSubmit) {
-            setMessage("Barcha majburiy maydonlarni to'ldiring. Kamida bitta section tanlang.");
+            showToast("Barcha majburiy maydonlarni to'ldiring. Kamida bitta section tanlang.", 'error');
             return;
         }
 
         setSubmitting(true);
-        setMessage('');
+        setToast(null);
 
         try {
             const homeworkPayload = {
@@ -144,7 +258,7 @@ function SelectT() {
             }
 
             await axios.post('/teacher/homework', homeworkPayload);
-            setMessage('Uyga vazifa muvaffaqiyatli tayinlandi.');
+            showToast('Uyga vazifa muvaffaqiyatli tayinlandi.', 'success');
             setForm((prev) => ({
                 ...prev,
                 title: '',
@@ -156,135 +270,278 @@ function SelectT() {
                 listeningTestId: '',
                 writingTestId: '',
             }));
+            setAutoFilled((prev) => ({ ...prev, dueDate: false, dueTime: false }));
         } catch (error) {
-            setMessage(error.response?.data?.message || 'Uyga vazifa yaratishda xatolik yuz berdi.');
+            showToast(error.response?.data?.message || 'Uyga vazifa yaratishda xatolik yuz berdi.', 'error');
         } finally {
             setSubmitting(false);
         }
     };
 
     const sectionFields = [
-        { key: 'reading', label: 'Reading', options: sectionOptions.reading, value: form.readingTestId, name: 'readingTestId' },
-        { key: 'listening', label: 'Listening', options: sectionOptions.listening, value: form.listeningTestId, name: 'listeningTestId' },
-        { key: 'writing', label: 'Writing', options: sectionOptions.writing, value: form.writingTestId, name: 'writingTestId' },
+        { key: 'reading', options: sectionOptions.reading, value: form.readingTestId, name: 'readingTestId' },
+        { key: 'listening', options: sectionOptions.listening, value: form.listeningTestId, name: 'listeningTestId' },
+        { key: 'writing', options: sectionOptions.writing, value: form.writingTestId, name: 'writingTestId' },
     ];
 
+    const lessonDay = homeworkContext?.lessonDay || homeworkEditor?.lessonDay;
+    const lessonTime = homeworkContext?.lessonTime || homeworkEditor?.lessonTime;
+    const returnPath = homeworkContext?.returnPath || homeworkEditor?.returnPath || '/guruhlar';
+
     return (
-        <div className="t_select" style={{ maxWidth: 900, margin: '32px auto', padding: '0 20px' }}>
-            {(homeworkContext || homeworkEditor) && (
-                <div style={{ marginBottom: 20 }}>
-                    <Link to={homeworkContext?.returnPath || homeworkEditor?.returnPath || '/guruhlar'} style={{ color: 'var(--u-ink)' }}>← Darsga qaytish</Link>
-                    <h2>{editingAssignment ? 'Homeworkni tahrirlash' : 'Homework'}: {homeworkContext?.lessonDay || homeworkEditor?.lessonDay} · {homeworkContext?.lessonTime || homeworkEditor?.lessonTime}</h2>
+        <div className="selectt-page">
+            {toast && (
+                <div className={`selectt-toast selectt-toast--${toast.type}`} role="status" aria-live="polite">
+                    <span className="selectt-toast__icon" aria-hidden="true">{toast.type === 'success' ? '✓' : '!'}</span>
+                    <span>{toast.text}</span>
                 </div>
             )}
-            {!homeworkContext && <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 24 }}>
-                <button type="button" onClick={() => setSelectedType('reading')} className={selectedType === 'reading' ? 'active' : ''}>Reading</button>
-                <button type="button" onClick={() => setSelectedType('listening')} className={selectedType === 'listening' ? 'active' : ''}>Listening</button>
-                <button type="button" onClick={() => setSelectedType('writing')} className={selectedType === 'writing' ? 'active' : ''}>Writing</button>
-                <button type="button" onClick={() => setSelectedType('homework')} className={selectedType === 'homework' ? 'active' : ''}>Homework</button>
-            </div>}
+
+            {(homeworkContext || homeworkEditor) && (
+                <header className="selectt-context">
+                    <Link className="selectt-back" to={returnPath}>← Darsga qaytish</Link>
+                    <div className="selectt-context__row">
+                        <h1 className="selectt-context__title">
+                            {editingAssignment ? 'Vazifani tahrirlash' : 'Uyga vazifa'}
+                        </h1>
+                        {(lessonDay || lessonTime) && (
+                            <span className="selectt-info-badge">
+                                <ClockIcon />
+                                {[lessonDay, lessonTime].filter(Boolean).join(' · ')}
+                            </span>
+                        )}
+                    </div>
+                </header>
+            )}
+
+            {!homeworkContext && (
+                <nav className="selectt-tabs" aria-label="Test turi">
+                    <button type="button" onClick={() => setSelectedType('reading')} className={`selectt-tab${selectedType === 'reading' ? ' is-active' : ''}`} aria-pressed={selectedType === 'reading'}>Reading</button>
+                    <button type="button" onClick={() => setSelectedType('listening')} className={`selectt-tab${selectedType === 'listening' ? ' is-active' : ''}`} aria-pressed={selectedType === 'listening'}>Listening</button>
+                    <button type="button" onClick={() => setSelectedType('writing')} className={`selectt-tab${selectedType === 'writing' ? ' is-active' : ''}`} aria-pressed={selectedType === 'writing'}>Writing</button>
+                    <button type="button" onClick={() => setSelectedType('homework')} className={`selectt-tab${selectedType === 'homework' ? ' is-active' : ''}`} aria-pressed={selectedType === 'homework'}>Homework</button>
+                </nav>
+            )}
 
             {selectedType === 'reading' && (
-                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 16, padding: 24 }}>
-                    <h3 style={{ marginTop: 0 }}>Reading test</h3>
-                    <p style={{ color: '#4b5563' }}>Create a new IELTS-style reading test using the existing reading builder.</p>
-                    <a href="/solving" style={{ display: 'inline-block', padding: '10px 16px', background: '#1f7a8c', color: '#fff', borderRadius: 10, textDecoration: 'none', fontWeight: 700 }}>Open Reading Upload</a>
-                </div>
+                <section className="selectt-card selectt-panel">
+                    <h2 className="selectt-panel__title">Reading testi</h2>
+                    <p className="selectt-panel__text">Mavjud reading konstruktori orqali yangi IELTS reading testi yarating.</p>
+                    <Link className="selectt-panel__link" to="/solving">Reading yuklashni ochish</Link>
+                </section>
             )}
 
             {selectedType === 'listening' && (
-                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 16, padding: 24 }}>
-                    <h3 style={{ marginTop: 0 }}>Listening test</h3>
-                    <p style={{ color: '#4b5563' }}>Upload a listening test file and questions from the listening test form.</p>
-                    <Link to="/listening" style={{ display: 'inline-block', padding: '10px 16px', background: '#1f7a8c', color: '#fff', borderRadius: 10, textDecoration: 'none', fontWeight: 700 }}>Open Listening Upload</Link>
-                </div>
+                <section className="selectt-card selectt-panel">
+                    <h2 className="selectt-panel__title">Listening testi</h2>
+                    <p className="selectt-panel__text">Listening test fayli va savollarini listening formasi orqali yuklang.</p>
+                    <Link className="selectt-panel__link" to="/listening">Listening yuklashni ochish</Link>
+                </section>
             )}
 
             {selectedType === 'writing' && (
-                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 16, padding: 24 }}>
-                    <h3 style={{ marginTop: 0 }}>Writing task</h3>
-                    <p style={{ color: '#4b5563' }}>Create or manage IELTS writing tasks for students.</p>
-                    <a href="/writing" style={{ display: 'inline-block', padding: '10px 16px', background: '#1f7a8c', color: '#fff', borderRadius: 10, textDecoration: 'none', fontWeight: 700 }}>Open Writing Upload</a>
-                </div>
+                <section className="selectt-card selectt-panel">
+                    <h2 className="selectt-panel__title">Writing topshirig‘i</h2>
+                    <p className="selectt-panel__text">O‘quvchilar uchun IELTS writing topshiriqlarini yarating yoki boshqaring.</p>
+                    <Link className="selectt-panel__link" to="/writing">Writing yuklashni ochish</Link>
+                </section>
             )}
 
             {selectedType === 'homework' && (
-                <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 16 }}>
-                    <div>
-                        <label htmlFor="title">Homework title</label>
-                        <input id="title" name="title" value={form.title} onChange={handleChange} required />
-                    </div>
+                <form className="selectt-card selectt-form" onSubmit={handleSubmit}>
+                    <section className="selectt-section">
+                        <header className="selectt-section__head">
+                            <h2 className="selectt-section__title">Vazifa haqida</h2>
+                            <p className="selectt-section__desc">Vazifa nomi va o‘quvchilar uchun ko‘rsatmalarni kiriting.</p>
+                        </header>
 
-                    <div>
-                        <label htmlFor="instructions">Instructions</label>
-                        <textarea id="instructions" name="instructions" value={form.instructions} onChange={handleChange} rows={4} />
-                    </div>
+                        <div className="selectt-fields">
+                            <FormField id="title" label="Vazifa nomi" required>
+                                <input
+                                    id="title"
+                                    className="form-control"
+                                    name="title"
+                                    value={form.title}
+                                    onChange={handleChange}
+                                    placeholder="Masalan: 3-dars uyga vazifasi"
+                                    required
+                                />
+                            </FormField>
 
-                    <div>
-                        <label htmlFor="extraInfo">Extra information</label>
-                        <textarea id="extraInfo" name="extraInfo" value={form.extraInfo} onChange={handleChange} rows={4} />
-                    </div>
+                            <FormField id="instructions" label="Yo'riqnoma">
+                                <textarea
+                                    id="instructions"
+                                    className="form-control"
+                                    name="instructions"
+                                    value={form.instructions}
+                                    onChange={handleChange}
+                                    rows={4}
+                                    placeholder="O‘quvchilar nimalarni bajarishi kerak?"
+                                />
+                            </FormField>
 
-                    {!homeworkContext && !homeworkEditor && <div>
-                        <label htmlFor="groupId">Group</label>
-                        <select id="groupId" name="groupId" value={form.groupId} onChange={handleChange} required>
-                            <option value="">Group tanlang</option>
-                            {groups.map((group) => (
-                                <option key={group.id} value={group.id}>
-                                    {group.name} ({group.studentCount} student)
-                                </option>
-                            ))}
-                        </select>
-                    </div>}
+                            <FormField id="extraInfo" label="Qo'shimcha ma'lumot">
+                                <textarea
+                                    id="extraInfo"
+                                    className="form-control"
+                                    name="extraInfo"
+                                    value={form.extraInfo}
+                                    onChange={handleChange}
+                                    rows={4}
+                                    placeholder="Qo‘shimcha izoh yoki eslatma"
+                                />
+                            </FormField>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
-                        <div>
-                            <label htmlFor="lessonDate">Lesson date</label>
-                            <input id="lessonDate" type="date" name="lessonDate" value={form.lessonDate} onChange={handleChange} required />
+                            {!homeworkContext && !homeworkEditor && (
+                                <FormField id="groupId" label="Guruh" required>
+                                    <select
+                                        id="groupId"
+                                        className="form-control"
+                                        name="groupId"
+                                        value={form.groupId}
+                                        onChange={handleChange}
+                                        required
+                                    >
+                                        <option value="">Guruhni tanlang</option>
+                                        {groups.map((group) => (
+                                            <option key={group.id} value={group.id}>
+                                                {group.name} ({group.studentCount} o‘quvchi)
+                                            </option>
+                                        ))}
+                                    </select>
+                                </FormField>
+                            )}
                         </div>
-                        {homeworkContext || homeworkEditor ? (
-                            <div>
-                                <label>Lesson day and time</label>
-                                <div>{homeworkContext?.lessonDay || homeworkEditor?.lessonDay} · {homeworkContext?.lessonTime || homeworkEditor?.lessonTime}</div>
-                            </div>
-                        ) : <div>
-                            <label htmlFor="lessonTime">Lesson time</label>
-                            <input id="lessonTime" type="time" name="lessonTime" value={form.lessonTime} onChange={handleChange} required />
-                        </div>}
-                    </div>
+                    </section>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
-                        <div>
-                            <label htmlFor="dueDate">Due date (optional)</label>
-                            <input id="dueDate" type="date" name="dueDate" value={form.dueDate} onChange={handleChange} />
+                    <section className="selectt-section">
+                        <header className="selectt-section__head">
+                            <h2 className="selectt-section__title">Vaqt</h2>
+                            <p className="selectt-section__desc">Dars vaqti va topshirish muddatini belgilang.</p>
+                        </header>
+
+                        <div className="selectt-grid">
+                            <FormField
+                                id="lessonDate"
+                                label={<>{'Dars sanasi'} {autoBadge('lessonDate')}</>}
+                                required
+                            >
+                                <input
+                                    id="lessonDate"
+                                    className="form-control"
+                                    type="date"
+                                    name="lessonDate"
+                                    value={form.lessonDate}
+                                    onChange={handleChange}
+                                    required
+                                />
+                            </FormField>
+
+                            {homeworkContext || homeworkEditor ? (
+                                <FormField id="lessonTimeInfo" label="Dars vaqti">
+                                    <span className="selectt-info-badge selectt-info-badge--field">
+                                        <ClockIcon />
+                                        {[lessonDay, lessonTime].filter(Boolean).join(' · ') || 'Kiritilmagan'}
+                                    </span>
+                                </FormField>
+                            ) : (
+                                <FormField
+                                    id="lessonTime"
+                                    label={<>{'Dars vaqti'} {autoBadge('lessonTime')}</>}
+                                    required
+                                >
+                                    <input
+                                        id="lessonTime"
+                                        className="form-control"
+                                        type="time"
+                                        name="lessonTime"
+                                        value={form.lessonTime}
+                                        onChange={handleChange}
+                                        required
+                                    />
+                                </FormField>
+                            )}
+
+                            <FormField
+                                id="dueDate"
+                                label={<>{'Topshirish sanasi (ixtiyoriy)'} {autoBadge('dueDate')}</>}
+                            >
+                                <input
+                                    id="dueDate"
+                                    className="form-control"
+                                    type="date"
+                                    name="dueDate"
+                                    value={form.dueDate}
+                                    onChange={handleChange}
+                                />
+                            </FormField>
+
+                            <FormField
+                                id="dueTime"
+                                label={<>{'Topshirish vaqti (ixtiyoriy)'} {autoBadge('dueTime')}</>}
+                            >
+                                <input
+                                    id="dueTime"
+                                    className="form-control"
+                                    type="time"
+                                    name="dueTime"
+                                    value={form.dueTime}
+                                    onChange={handleChange}
+                                />
+                            </FormField>
                         </div>
-                        <div>
-                            <label htmlFor="dueTime">Due time (optional)</label>
-                            <input id="dueTime" type="time" name="dueTime" value={form.dueTime} onChange={handleChange} />
+                    </section>
+
+                    <section className="selectt-section">
+                        <header className="selectt-section__head">
+                            <h2 className="selectt-section__title">Testlar</h2>
+                            <p className="selectt-section__desc">Kamida bitta test tanlang — Reading, Listening yoki Writing.</p>
+                        </header>
+
+                        <div className="selectt-test-cards">
+                            {sectionFields.map(({ key, options, value, name }) => {
+                                const { label, placeholder, Icon } = sectionMeta[key];
+                                return (
+                                    <div className="selectt-test-card" key={key}>
+                                        <span className="selectt-test-card__icon" aria-hidden="true"><Icon /></span>
+                                        <FormField id={name} label={label}>
+                                            <select
+                                                id={name}
+                                                className="form-control"
+                                                name={name}
+                                                value={value}
+                                                onChange={handleChange}
+                                                disabled={loadingOptions}
+                                            >
+                                                <option value="">
+                                                    {loadingOptions ? 'Yuklanmoqda...' : placeholder}
+                                                </option>
+                                                {options.map((item) => (
+                                                    <option key={item._id || item.id} value={item._id || item.id}>
+                                                        {resolveTestLabel(key, item)}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </FormField>
+                                    </div>
+                                );
+                            })}
                         </div>
+                    </section>
+
+                    <div
+                        className={`selectt-submit${!canSubmit ? ' selectt-submit--disabled' : ''}`}
+                        aria-describedby={missingHint ? 'selectt-missing-hint' : undefined}
+                    >
+                        <button type="submit" className="selectt-submit__btn" disabled={!canSubmit || submitting}>
+                            {submitting ? 'Saqlanmoqda...' : editingAssignment ? 'O‘zgarishlarni saqlash' : 'Vazifani tayinlash'}
+                        </button>
+                        {missingHint && !submitting && (
+                            <span className="selectt-submit__tooltip" id="selectt-missing-hint" role="tooltip">
+                                {missingHint}
+                            </span>
+                        )}
                     </div>
-
-                    <div style={{ display: 'grid', gap: 12 }}>
-                        {sectionFields.map(({ key, label, options, value, name }) => (
-                            <div key={key}>
-                                <label htmlFor={name}>{label}</label>
-                                <select id={name} name={name} value={value} onChange={handleChange} disabled={loadingOptions}>
-                                    <option value="">{loadingOptions ? 'Yuklanmoqda...' : `${label} tanlang`}</option>
-                                    {options.map((item) => (
-                                        <option key={item._id || item.id} value={item._id || item.id}>
-                                            {resolveTestLabel(key, item)}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                        ))}
-                    </div>
-
-                    {message && <div style={{ color: message.includes('muvaffaqiyatli') ? 'green' : '#b42318' }}>{message}</div>}
-
-                    <button type="submit" disabled={!canSubmit || submitting}>
-                        {submitting ? 'Saqlanmoqda...' : editingAssignment ? 'O‘zgarishlarni saqlash' : 'Homework tayinlash'}
-                    </button>
                 </form>
             )}
         </div>

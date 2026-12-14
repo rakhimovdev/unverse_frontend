@@ -36,6 +36,33 @@
     text-align: right;
 }
 
+.writing-test-fullscreen {
+    width: 38px;
+    height: 38px;
+    display: inline-grid;
+    place-items: center;
+    color: var(--u-ink);
+    background: var(--u-card-bg);
+    border: 1px solid var(--u-border);
+    border-radius: 10px;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.writing-test-fullscreen:hover {
+    transform: translateY(-2px);
+    border-color: var(--u-primary);
+    box-shadow: 0 6px 16px rgba(var(--u-primary-rgb), 0.18);
+}
+
+.writing-test-page:fullscreen {
+    min-height: 100vh;
+    padding: 24px 4vw 40px;
+    overflow: auto;
+    background: var(--u-bg);
+}
+
 .writing-test-timer {
     display: inline-flex;
     align-items: center;

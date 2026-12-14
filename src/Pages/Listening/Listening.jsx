@@ -7,7 +7,6 @@ import {
 } from "../../utils/importedTest";
 import ImportTools from "../../components/ImportTools/ImportTools";
 import {
-    formatWordLimit,
     getDisabledMatchingOptions,
     parseExtendedQuestionToken,
     parseWordLimit,
@@ -416,11 +415,6 @@ function Preview({ html, answers, onAnswersChange }) {
         if (parsed.kind === "input") {
             return (
                 <span key={`input-${index}`} className="question-completion-gap">
-                    {formatWordLimit(parsed) ? (
-                        <small className="question-word-limit">
-                            {formatWordLimit(parsed)}
-                        </small>
-                    ) : null}
                     <input
                         type="text"
                         style={parsed.width ? { width: parsed.width } : undefined}

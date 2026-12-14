@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { FaClock } from "react-icons/fa6";
 import {
-    FiMaximize,
-    FiMinimize,
     FiPause,
     FiPlay,
     FiRotateCcw,
@@ -13,6 +11,7 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import axios from "../../Api/Axios";
 import TestCompletionScreen from "../../components/results/TestCompletionScreen";
 import ResolvingPrompt from "../../components/results/ResolvingPrompt";
+import FullscreenButton from "../../components/student-test/FullscreenButton";
 import HighlightPopover from "../../components/student-test/HighlightPopover";
 import StudentTestNavigation from "../../components/student-test/StudentTestNavigation";
 import TestSettings from "../../components/student-test/TestSettings";
@@ -20,7 +19,6 @@ import useAutoSubmitAtZero from "../../components/student-test/useAutoSubmitAtZe
 import { parseMcqOptions } from "../../utils/mcq";
 import { renderHtmlWithQuestionTokens } from "../../utils/questionMarkup";
 import {
-    formatWordLimit,
     getDisabledMatchingOptions,
     parseExtendedQuestionToken,
     parseWordLimit,
@@ -520,7 +518,6 @@ function ReadingForm() {
     const [reviewFlags, setReviewFlags] = useState([]);
     const [secondsLeft, setSecondsLeft] = useState(3600);
     const [isTimerPaused, setIsTimerPaused] = useState(false);
-    const [isFullscreen, setIsFullscreen] = useState(false);
     const [fullscreenError, setFullscreenError] = useState("");
     const [panelWidth, setPanelWidth] = useState(50);
     const [testHidden, setTestHidden] = useState(false);
@@ -743,15 +740,6 @@ function ReadingForm() {
     }, [scoreResult]);
 
     useEffect(() => {
-        const handleFullscreenChange = () => {
-            setIsFullscreen(document.fullscreenElement === testWrapperRef.current);
-        };
-        document.addEventListener("fullscreenchange", handleFullscreenChange);
-        return () =>
-            document.removeEventListener("fullscreenchange", handleFullscreenChange);
-    }, []);
-
-    useEffect(() => {
         const pending = pendingQuestionRef.current;
         if (pending == null || pending.passage !== activePassage) return undefined;
 
@@ -879,23 +867,6 @@ function ReadingForm() {
             next[passageIndex][questionIndex] = !next[passageIndex][questionIndex];
             return next;
         });
-    };
-
-    const toggleFullscreen = async () => {
-        const wrapper = testWrapperRef.current;
-        if (!wrapper) return;
-        try {
-            setFullscreenError("");
-            if (document.fullscreenElement) {
-                await document.exitFullscreen();
-            } else if (wrapper.requestFullscreen) {
-                await wrapper.requestFullscreen();
-            } else {
-                setFullscreenError("Fullscreen is not supported by this browser.");
-            }
-        } catch (error) {
-            setFullscreenError(error.message || "Could not change fullscreen mode.");
-        }
     };
 
     const restartTimer = () => {
@@ -1244,11 +1215,6 @@ function ReadingForm() {
                 if (parsed.kind === "input") {
                     return decorateQuestion(
                         <span className="question-completion-gap">
-                            {formatWordLimit(parsed) ? (
-                                <small className="question-word-limit">
-                                    {formatWordLimit(parsed)}
-                                </small>
-                            ) : null}
                             <input
                                 aria-label={`Answer for question ${questionNumber}`}
                                 value={userAnswers[activePassage]?.[currentIndex] || ""}
@@ -1700,15 +1666,11 @@ function ReadingForm() {
                     >
                         {testHidden ? "▶" : "Hide"}
                     </button>
-                    <button
-                        type="button"
+                    <FullscreenButton
+                        targetRef={testWrapperRef}
                         className="test-icon-button"
-                        onClick={toggleFullscreen}
-                        aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-                        title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-                    >
-                        {isFullscreen ? <FiMinimize /> : <FiMaximize />}
-                    </button>
+                        onError={setFullscreenError}
+                    />
                 </div>
             </header>
 
@@ -1883,20 +1845,22 @@ function ReadingForm() {
                             ) : null}
                         </button>
                     ) : null}
-                    {hasChecked ? (
-                        <button type="button" className="submit-btn submit-btn--secondary" onClick={retryAnswers}>
-                            Retry
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            className="submit-btn"
-                            onClick={handleSubmit}
-                            disabled={savingScore}
-                        >
-                            {savingScore ? "Saving..." : "Check Answers"}
-                        </button>
-                    )}
+                    {activePassage === test.passages.length - 1 ? (
+                        hasChecked ? (
+                            <button type="button" className="submit-btn submit-btn--secondary" onClick={retryAnswers}>
+                                Retry
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                className="submit-btn"
+                                onClick={handleSubmit}
+                                disabled={savingScore}
+                            >
+                                {savingScore ? "Saving..." : "Check Answers"}
+                            </button>
+                        )
+                    ) : null}
                     {completedResult && !isResultModalOpen ? (
                         <button
                             type="button"
