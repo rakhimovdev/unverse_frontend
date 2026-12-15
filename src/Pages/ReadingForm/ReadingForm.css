@@ -333,6 +333,12 @@
     margin-bottom: 12px;
 }
 
+.reading-half h3 {
+    margin: 16px 0 8px;
+    font-size: 1.15em;
+    font-weight: 700;
+}
+
 .reading-splitter {
     align-self: stretch;
     border-radius: 8px;

@@ -403,14 +403,14 @@ function Preview({ passage, testName, answers = [], onAnswersChange }) {
     }, [html, answers, onAnswersChange]);
 
     return (
-        <div className="readingform-blue">
-            <header className="reading-header">
+        <div className="test-preview">
+            <header className="test-preview-header">
                 <h1>{testName}</h1>
-                <div className="timer">⏱ 60:00</div>
+                <div className="test-preview-timer">⏱ 60:00</div>
             </header>
 
-            <div className="container-blue">
-                <div className="reading-half">
+            <div className="test-preview-body">
+                <div className="test-preview-passage">
                     {(passage.imagePreview || passage.imageUrl || passage.imagePath) ? (
                         <img
                             className="reading-diagram-image"
@@ -425,7 +425,7 @@ function Preview({ passage, testName, answers = [], onAnswersChange }) {
                     <div dangerouslySetInnerHTML={{ __html: passage.readingText }} />
                 </div>
 
-                <div className="test-half">{renderQuestionHTML()}</div>
+                <div className="test-preview-questions">{renderQuestionHTML()}</div>
             </div>
         </div>
     );
@@ -980,7 +980,8 @@ export default function CreateReadingTest() {
                     }));
                     return {
                         ...passage,
-                        readingText: plainTextToEditorHtml(data.passageText),
+                        readingText:
+                            data.passageHtml || plainTextToEditorHtml(data.passageText),
                         testText: data.questionsHtml,
                         sourcePassageText: data.passageText,
                         sourceQuestionsText: data.questionsHtml,
